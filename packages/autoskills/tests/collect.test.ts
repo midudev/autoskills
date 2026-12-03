@@ -203,6 +203,31 @@ describe("collectSkills", () => {
     }
   });
 
+  it("recommends Windows Forms skills for VB.NET without C# skills", () => {
+    writeFile(tmp.path, "App.vbproj", "<Project><UseWindowsForms>true</UseWindowsForms></Project>");
+    const skills = collectSkills(detectTechnologies(tmp.path));
+    ok(skills.some((entry) => entry.skill.endsWith("/dotnet-winforms")));
+    ok(!skills.some((entry) => entry.skill.endsWith("/dotnet-wpf")));
+    ok(!skills.some((entry) => entry.skill.endsWith("/csharp-xunit")));
+  });
+
+  it("recommends WPF skills for C# without VB.NET skills", () => {
+    writeFile(tmp.path, "App.csproj", "<Project><UseWPF>true</UseWPF></Project>");
+    const skills = collectSkills(detectTechnologies(tmp.path));
+    ok(skills.some((entry) => entry.skill.endsWith("/dotnet-wpf")));
+    ok(!skills.some((entry) => entry.skill.endsWith("/dotnet-winforms")));
+    ok(!skills.some((entry) => entry.skill.endsWith("/vbnet-xunit")));
+  });
+
+  it("recommends both desktop skills once in mixed solutions", () => {
+    writeFile(tmp.path, "Forms.vbproj", "<Project><UseWindowsForms>true</UseWindowsForms></Project>");
+    writeFile(tmp.path, "Wpf.csproj", "<Project><UseWPF>true</UseWPF></Project>");
+    const skills = collectSkills(detectTechnologies(tmp.path));
+    for (const name of ["dotnet-winforms", "dotnet-wpf"]) {
+      strictEqual(skills.filter((entry) => entry.skill.endsWith("/" + name)).length, 1);
+    }
+  });
+
   it("adds frontend bonus skills for frontend projects", () => {
     const detected = [
       {

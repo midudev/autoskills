@@ -828,6 +828,127 @@ plugins {
     ok(!detected.some((t) => t.id === "vbnet"));
   });
 
+  it("detects Windows Forms from SDK-style VB.NET projects", () => {
+    writeFile(
+      tmp.path,
+      "App.vbproj",
+      '<Project><PropertyGroup><UseWindowsForms>true</UseWindowsForms></PropertyGroup></Project>',
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "winforms"));
+    ok(!detected.some((t) => t.id === "wpf"));
+  });
+
+  it("detects WPF from SDK-style C# projects", () => {
+    writeFile(
+      tmp.path,
+      "App.csproj",
+      '<Project><PropertyGroup><UseWPF> TRUE </UseWPF></PropertyGroup></Project>',
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "wpf"));
+    ok(!detected.some((t) => t.id === "winforms"));
+  });
+
+  it("detects legacy Windows Forms references", () => {
+    writeFile(
+      tmp.path,
+      "App.vbproj",
+      '<Project><ItemGroup><Reference Include="System.Windows.Forms, Version=4.0.0.0" /></ItemGroup></Project>',
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "winforms"));
+    ok(!detected.some((t) => t.id === "wpf"));
+  });
+
+  it("detects legacy WPF references", () => {
+    writeFile(
+      tmp.path,
+      "App.csproj",
+      '<Project><ItemGroup><Reference Include="PresentationFramework" /></ItemGroup></Project>',
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "wpf"));
+    ok(!detected.some((t) => t.id === "winforms"));
+  });
+
+  it("detects both desktop frameworks when explicitly enabled", () => {
+    writeFile(
+      tmp.path,
+      "App.vbproj",
+      '<Project><PropertyGroup><UseWindowsForms>true</UseWindowsForms><UseWPF>true</UseWPF></PropertyGroup></Project>',
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "winforms"));
+    ok(detected.some((t) => t.id === "wpf"));
+  });
+
+  it("does not infer desktop frameworks from WindowsDesktop SDK alone", () => {
+    writeFile(
+      tmp.path,
+      "App.csproj",
+      '<Project Sdk="Microsoft.NET.Sdk.WindowsDesktop" />',
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(!detected.some((t) => t.id === "winforms"));
+    ok(!detected.some((t) => t.id === "wpf"));
+  });
+
+  it("ignores disabled desktop framework properties", () => {
+    writeFile(
+      tmp.path,
+      "App.vbproj",
+      '<Project><PropertyGroup><UseWindowsForms>false</UseWindowsForms><UseWPF>false</UseWPF></PropertyGroup></Project>',
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(!detected.some((t) => t.id === "winforms"));
+    ok(!detected.some((t) => t.id === "wpf"));
+  });
+
+  it("ignores commented-out desktop framework markers", () => {
+    writeFile(
+      tmp.path,
+      "App.csproj",
+      '<Project><!-- <UseWPF>true</UseWPF><Reference Include="System.Windows.Forms" /> --></Project>',
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(!detected.some((t) => t.id === "winforms"));
+    ok(!detected.some((t) => t.id === "wpf"));
+  });
+
+  it("detects desktop frameworks in nested projects", () => {
+    writeFile(
+      tmp.path,
+      "Source/Apps/Desktop/App.VBPROJ",
+      '<Project><PropertyGroup><UseWindowsForms>true</UseWindowsForms></PropertyGroup></Project>',
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "winforms"));
+    ok(!detected.some((t) => t.id === "wpf"));
+  });
+
+  it("detects shared desktop settings in Directory.Build.props", () => {
+    writeFile(
+      tmp.path,
+      "Directory.Build.props",
+      '<Project><PropertyGroup><UseWPF>true</UseWPF></PropertyGroup></Project>',
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "wpf"));
+    ok(!detected.some((t) => t.id === "winforms"));
+  });
+
+  it("ignores desktop markers inside generated directories", () => {
+    writeFile(
+      tmp.path,
+      "obj/App.vbproj",
+      '<Project><PropertyGroup><UseWindowsForms>true</UseWindowsForms><UseWPF>true</UseWPF></PropertyGroup></Project>',
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(!detected.some((t) => t.id === "winforms"));
+    ok(!detected.some((t) => t.id === "wpf"));
+  });
+
   it("detects ASP.NET Core from .csproj with Web SDK", () => {
     writePackageJson(tmp.path);
     writeFile(tmp.path, "MyWebApp.csproj", '<Project Sdk="Microsoft.NET.Sdk.Web">');

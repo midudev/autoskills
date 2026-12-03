@@ -483,7 +483,10 @@ function detectTechnologiesInDir(
         for (const filePath of paths) {
           const content = cachedRead(filePath);
           if (content === null) continue;
-          if (patterns.some((p) => content.includes(p))) {
+          const searchable = cfg.scanDotNetLayout
+            ? content.replace(/<!--[\s\S]*?-->/g, "")
+            : content;
+          if (patterns.some((p) => typeof p === "string" ? searchable.includes(p) : p.test(searchable))) {
             found = true;
             break;
           }

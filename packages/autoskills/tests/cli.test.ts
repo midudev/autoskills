@@ -384,6 +384,16 @@ describe("CLI", () => {
       ok(!output.includes("fluentui-blazor"));
     });
 
+    it("suggests Windows desktop skills for mixed VB.NET and C# projects", () => {
+      writeFile(tmp.path, "Forms.vbproj", "<Project><UseWindowsForms>true</UseWindowsForms></Project>");
+      writeFile(tmp.path, "Wpf.csproj", "<Project><UseWPF>true</UseWPF></Project>");
+      const output = run(["--dry-run"], tmp.path);
+      ok(output.includes("Windows Forms"));
+      ok(output.includes("WPF"));
+      ok(output.includes("dotnet-winforms"));
+      ok(output.includes("dotnet-wpf"));
+    });
+
     it("detects Rust from Cargo.toml", () => {
       writeFile(tmp.path, "Cargo.toml", '[package]\nname = "my-crate"\nversion = "0.1.0"');
       const output = run(["--dry-run"], tmp.path);

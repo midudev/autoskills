@@ -2,7 +2,7 @@
 
 export interface ConfigFileContentBlock {
   files?: string[];
-  patterns: string[];
+  patterns: (string | RegExp)[];
   scanGradleLayout?: boolean;
   scanDotNetLayout?: boolean;
 }
@@ -821,6 +821,34 @@ export const SKILLS_MAP: Technology[] = [
       "ElektroStudios/dotnet-agent-skills/vbnet-docs",
       "ElektroStudios/dotnet-agent-skills/vbnet-xunit",
     ],
+  },
+  {
+    id: "winforms",
+    name: "Windows Forms",
+    detect: {
+      configFileContent: {
+        scanDotNetLayout: true,
+        patterns: [
+          /<UseWindowsForms\s*>\s*true\s*<\/UseWindowsForms\s*>/i,
+          /<Reference\s+Include\s*=\s*["']System\.Windows\.Forms(?:,|["'])/i,
+        ],
+      },
+    },
+    skills: ["ElektroStudios/dotnet-agent-skills/dotnet-winforms"],
+  },
+  {
+    id: "wpf",
+    name: "WPF",
+    detect: {
+      configFileContent: {
+        scanDotNetLayout: true,
+        patterns: [
+          /<UseWPF\s*>\s*true\s*<\/UseWPF\s*>/i,
+          /<Reference\s+Include\s*=\s*["']PresentationFramework(?:,|["'])/i,
+        ],
+      },
+    },
+    skills: ["ElektroStudios/dotnet-agent-skills/dotnet-wpf"],
   },
   {
     id: "aspnetcore",
