@@ -355,6 +355,18 @@ describe("CLI", () => {
       ok(output.includes("wp-block-themes"));
     });
 
+    it("suggests VB.NET skills without C# skills for a Visual Basic project", () => {
+      writeFile(tmp.path, "Source/Library/Library.vbproj", '<Project Sdk="Microsoft.NET.Sdk" />');
+      const output = run(["--dry-run"], tmp.path);
+      ok(output.includes("Visual Basic .NET"));
+      ok(output.includes("vbnet-best-practices"));
+      ok(output.includes("vbnet-async"));
+      ok(output.includes("vbnet-docs"));
+      ok(output.includes("vbnet-xunit"));
+      ok(!output.includes("csharp-xunit"));
+      ok(!output.includes("dotnet-best-practices"));
+    });
+
     it("detects Rust from Cargo.toml", () => {
       writeFile(tmp.path, "Cargo.toml", '[package]\nname = "my-crate"\nversion = "0.1.0"');
       const output = run(["--dry-run"], tmp.path);

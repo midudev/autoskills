@@ -786,6 +786,48 @@ plugins {
     ok(!detected.some((t) => t.id === "aspnetcore"));
   });
 
+  it("detects VB.NET from an SDK-style project without package.json", () => {
+    writeFile(tmp.path, "Source/Library/Library.vbproj", '<Project Sdk="Microsoft.NET.Sdk" />');
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "vbnet"));
+    ok(detected.some((t) => t.id === "dotnet"));
+    ok(!detected.some((t) => t.id === "csharp"));
+  });
+
+  it("detects legacy VB.NET with a case-insensitive project extension", () => {
+    writeFile(
+      tmp.path,
+      "Legacy.VBPROJ",
+      '<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003"><PropertyGroup><TargetFrameworkVersion>v4.8</TargetFrameworkVersion></PropertyGroup></Project>',
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "vbnet"));
+  });
+
+  it("detects both languages in mixed C# and VB.NET solutions", () => {
+    writeFile(tmp.path, "src/Library/Library.vbproj", '<Project Sdk="Microsoft.NET.Sdk" />');
+    writeFile(tmp.path, "src/Tests/Tests.csproj", '<Project Sdk="Microsoft.NET.Sdk" />');
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "vbnet"));
+    ok(detected.some((t) => t.id === "csharp"));
+  });
+
+  it("does not detect VB.NET from C# or F# projects or a shared MSBuild props file", () => {
+    writeFile(tmp.path, "App.csproj", '<Project Sdk="Microsoft.NET.Sdk" />');
+    writeFile(tmp.path, "Library.fsproj", '<Project Sdk="Microsoft.NET.Sdk" />');
+    writeFile(tmp.path, "Directory.Build.props", "<Project><PropertyGroup /></Project>");
+    const { detected } = detectTechnologies(tmp.path);
+    ok(!detected.some((t) => t.id === "vbnet"));
+  });
+
+  it("ignores VB.NET projects in generated and hidden directories", () => {
+    writeFile(tmp.path, "bin/Generated.vbproj", "<Project />");
+    writeFile(tmp.path, "obj/Generated.vbproj", "<Project />");
+    writeFile(tmp.path, ".vs/Generated.vbproj", "<Project />");
+    const { detected } = detectTechnologies(tmp.path);
+    ok(!detected.some((t) => t.id === "vbnet"));
+  });
+
   it("detects ASP.NET Core from .csproj with Web SDK", () => {
     writePackageJson(tmp.path);
     writeFile(tmp.path, "MyWebApp.csproj", '<Project Sdk="Microsoft.NET.Sdk.Web">');

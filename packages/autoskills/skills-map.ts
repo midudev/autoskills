@@ -788,11 +788,7 @@ export const SKILLS_MAP: Technology[] = [
       ],
       fileExtensions: [".csproj", ".fsproj", ".vbproj"],
     },
-    skills: [
-      "github/awesome-copilot/dotnet-best-practices",
-      "github/awesome-copilot/dotnet-design-pattern-review",
-      "github/awesome-copilot/dotnet-upgrade",
-    ],
+    skills: [],
   },
   {
     id: "csharp",
@@ -801,12 +797,28 @@ export const SKILLS_MAP: Technology[] = [
       fileExtensions: [".csproj"],
     },
     skills: [
+      "github/awesome-copilot/dotnet-best-practices",
+      "github/awesome-copilot/dotnet-design-pattern-review",
+      "github/awesome-copilot/dotnet-upgrade",
       "github/awesome-copilot/csharp-xunit",
       "github/awesome-copilot/csharp-async",
       "github/awesome-copilot/csharp-docs",
       "github/awesome-copilot/csharp-nunit",
       "github/awesome-copilot/csharp-mstest",
       "github/awesome-copilot/csharp-tunit",
+    ],
+  },
+  {
+    id: "vbnet",
+    name: "Visual Basic .NET",
+    detect: {
+      fileExtensions: [".vbproj"],
+    },
+    skills: [
+      "ElektroStudios/dotnet-agent-skills/vbnet-best-practices",
+      "ElektroStudios/dotnet-agent-skills/vbnet-async",
+      "ElektroStudios/dotnet-agent-skills/vbnet-docs",
+      "ElektroStudios/dotnet-agent-skills/vbnet-xunit",
     ],
   },
   {

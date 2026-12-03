@@ -83,6 +83,55 @@ describe("collectSkills", () => {
     );
   });
 
+  it("collects only VB.NET language skills for a Visual Basic project", () => {
+    writeFile(tmp.path, "Library.vbproj", '<Project Sdk="Microsoft.NET.Sdk" />');
+    const skills = collectSkills(detectTechnologies(tmp.path));
+    deepStrictEqual(
+      skills.map(({ skill }) => skill),
+      [
+        "ElektroStudios/dotnet-agent-skills/vbnet-best-practices",
+        "ElektroStudios/dotnet-agent-skills/vbnet-async",
+        "ElektroStudios/dotnet-agent-skills/vbnet-docs",
+        "ElektroStudios/dotnet-agent-skills/vbnet-xunit",
+      ],
+    );
+  });
+
+  it("preserves the existing C# and C#-oriented .NET skills for C# projects", () => {
+    writeFile(tmp.path, "Library.csproj", '<Project Sdk="Microsoft.NET.Sdk" />');
+    const skills = collectSkills(detectTechnologies(tmp.path));
+    deepStrictEqual(
+      skills.map(({ skill }) => skill),
+      [
+        "github/awesome-copilot/dotnet-best-practices",
+        "github/awesome-copilot/dotnet-design-pattern-review",
+        "github/awesome-copilot/dotnet-upgrade",
+        "github/awesome-copilot/csharp-xunit",
+        "github/awesome-copilot/csharp-async",
+        "github/awesome-copilot/csharp-docs",
+        "github/awesome-copilot/csharp-nunit",
+        "github/awesome-copilot/csharp-mstest",
+        "github/awesome-copilot/csharp-tunit",
+      ],
+    );
+  });
+
+  it("collects both languages' skills for mixed solutions without duplicates", () => {
+    writeFile(tmp.path, "Library.vbproj", '<Project Sdk="Microsoft.NET.Sdk" />');
+    writeFile(tmp.path, "Tests.csproj", '<Project Sdk="Microsoft.NET.Sdk" />');
+    const skills = collectSkills(detectTechnologies(tmp.path));
+    strictEqual(skills.length, 13);
+    strictEqual(new Set(skills.map(({ skill }) => skill)).size, 13);
+    ok(skills.some(({ skill }) => skill.endsWith("/vbnet-best-practices")));
+    ok(skills.some(({ skill }) => skill.endsWith("/csharp-xunit")));
+  });
+
+  it("does not select C#-oriented skills solely from a .NET configuration file", () => {
+    writeFile(tmp.path, "Directory.Build.props", "<Project />");
+    const skills = collectSkills(detectTechnologies(tmp.path));
+    deepStrictEqual(skills, []);
+  });
+
   it("adds frontend bonus skills for frontend projects", () => {
     const detected = [
       {
