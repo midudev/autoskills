@@ -832,7 +832,7 @@ plugins {
     writeFile(
       tmp.path,
       "App.vbproj",
-      '<Project><PropertyGroup><UseWindowsForms>true</UseWindowsForms></PropertyGroup></Project>',
+      "<Project><PropertyGroup><UseWindowsForms>true</UseWindowsForms></PropertyGroup></Project>",
     );
     const { detected } = detectTechnologies(tmp.path);
     ok(detected.some((t) => t.id === "winforms"));
@@ -843,7 +843,7 @@ plugins {
     writeFile(
       tmp.path,
       "App.csproj",
-      '<Project><PropertyGroup><UseWPF> TRUE </UseWPF></PropertyGroup></Project>',
+      "<Project><PropertyGroup><UseWPF> TRUE </UseWPF></PropertyGroup></Project>",
     );
     const { detected } = detectTechnologies(tmp.path);
     ok(detected.some((t) => t.id === "wpf"));
@@ -876,7 +876,7 @@ plugins {
     writeFile(
       tmp.path,
       "App.vbproj",
-      '<Project><PropertyGroup><UseWindowsForms>true</UseWindowsForms><UseWPF>true</UseWPF></PropertyGroup></Project>',
+      "<Project><PropertyGroup><UseWindowsForms>true</UseWindowsForms><UseWPF>true</UseWPF></PropertyGroup></Project>",
     );
     const { detected } = detectTechnologies(tmp.path);
     ok(detected.some((t) => t.id === "winforms"));
@@ -884,11 +884,7 @@ plugins {
   });
 
   it("does not infer desktop frameworks from WindowsDesktop SDK alone", () => {
-    writeFile(
-      tmp.path,
-      "App.csproj",
-      '<Project Sdk="Microsoft.NET.Sdk.WindowsDesktop" />',
-    );
+    writeFile(tmp.path, "App.csproj", '<Project Sdk="Microsoft.NET.Sdk.WindowsDesktop" />');
     const { detected } = detectTechnologies(tmp.path);
     ok(!detected.some((t) => t.id === "winforms"));
     ok(!detected.some((t) => t.id === "wpf"));
@@ -898,7 +894,7 @@ plugins {
     writeFile(
       tmp.path,
       "App.vbproj",
-      '<Project><PropertyGroup><UseWindowsForms>false</UseWindowsForms><UseWPF>false</UseWPF></PropertyGroup></Project>',
+      "<Project><PropertyGroup><UseWindowsForms>false</UseWindowsForms><UseWPF>false</UseWPF></PropertyGroup></Project>",
     );
     const { detected } = detectTechnologies(tmp.path);
     ok(!detected.some((t) => t.id === "winforms"));
@@ -920,7 +916,7 @@ plugins {
     writeFile(
       tmp.path,
       "Source/Apps/Desktop/App.VBPROJ",
-      '<Project><PropertyGroup><UseWindowsForms>true</UseWindowsForms></PropertyGroup></Project>',
+      "<Project><PropertyGroup><UseWindowsForms>true</UseWindowsForms></PropertyGroup></Project>",
     );
     const { detected } = detectTechnologies(tmp.path);
     ok(detected.some((t) => t.id === "winforms"));
@@ -931,7 +927,7 @@ plugins {
     writeFile(
       tmp.path,
       "Directory.Build.props",
-      '<Project><PropertyGroup><UseWPF>true</UseWPF></PropertyGroup></Project>',
+      "<Project><PropertyGroup><UseWPF>true</UseWPF></PropertyGroup></Project>",
     );
     const { detected } = detectTechnologies(tmp.path);
     ok(detected.some((t) => t.id === "wpf"));
@@ -942,7 +938,7 @@ plugins {
     writeFile(
       tmp.path,
       "obj/App.vbproj",
-      '<Project><PropertyGroup><UseWindowsForms>true</UseWindowsForms><UseWPF>true</UseWPF></PropertyGroup></Project>',
+      "<Project><PropertyGroup><UseWindowsForms>true</UseWindowsForms><UseWPF>true</UseWPF></PropertyGroup></Project>",
     );
     const { detected } = detectTechnologies(tmp.path);
     ok(!detected.some((t) => t.id === "winforms"));

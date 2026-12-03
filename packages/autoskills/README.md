@@ -94,10 +94,10 @@ If `claude-code` is auto-detected or passed with `-a`, `autoskills` writes a `CL
 
 ### Windows Desktop
 
-| Technology    | Detected from                                           |
-| ------------- | ------------------------------------------------------- |
-| Windows Forms | `UseWindowsForms` or `System.Windows.Forms` reference     |
-| WPF           | `UseWPF` or `PresentationFramework` reference             |
+| Technology    | Detected from                                         |
+| ------------- | ----------------------------------------------------- |
+| Windows Forms | `UseWindowsForms` or `System.Windows.Forms` reference |
+| WPF           | `UseWPF` or `PresentationFramework` reference         |
 
 ### Styling & UI
 

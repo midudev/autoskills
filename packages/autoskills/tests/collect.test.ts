@@ -220,7 +220,11 @@ describe("collectSkills", () => {
   });
 
   it("recommends both desktop skills once in mixed solutions", () => {
-    writeFile(tmp.path, "Forms.vbproj", "<Project><UseWindowsForms>true</UseWindowsForms></Project>");
+    writeFile(
+      tmp.path,
+      "Forms.vbproj",
+      "<Project><UseWindowsForms>true</UseWindowsForms></Project>",
+    );
     writeFile(tmp.path, "Wpf.csproj", "<Project><UseWPF>true</UseWPF></Project>");
     const skills = collectSkills(detectTechnologies(tmp.path));
     for (const name of ["dotnet-winforms", "dotnet-wpf"]) {

@@ -486,7 +486,11 @@ function detectTechnologiesInDir(
           const searchable = cfg.scanDotNetLayout
             ? content.replace(/<!--[\s\S]*?-->/g, "")
             : content;
-          if (patterns.some((p) => typeof p === "string" ? searchable.includes(p) : p.test(searchable))) {
+          if (
+            patterns.some((p) =>
+              typeof p === "string" ? searchable.includes(p) : p.test(searchable),
+            )
+          ) {
             found = true;
             break;
           }

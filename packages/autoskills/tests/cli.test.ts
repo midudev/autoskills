@@ -385,7 +385,11 @@ describe("CLI", () => {
     });
 
     it("suggests Windows desktop skills for mixed VB.NET and C# projects", () => {
-      writeFile(tmp.path, "Forms.vbproj", "<Project><UseWindowsForms>true</UseWindowsForms></Project>");
+      writeFile(
+        tmp.path,
+        "Forms.vbproj",
+        "<Project><UseWindowsForms>true</UseWindowsForms></Project>",
+      );
       writeFile(tmp.path, "Wpf.csproj", "<Project><UseWPF>true</UseWPF></Project>");
       const output = run(["--dry-run"], tmp.path);
       ok(output.includes("Windows Forms"));
