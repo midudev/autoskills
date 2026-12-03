@@ -611,12 +611,17 @@ interface CollectSkillsOptions {
   installedNames?: Set<string> | null;
 }
 
+export function hasApplicableSkills(tech: Technology, detectedIds: ReadonlySet<string>): boolean {
+  return tech.skills.length > 0 && (tech.skillRequires?.every((id) => detectedIds.has(id)) ?? true);
+}
+
 export function collectSkills({
   detected,
   isFrontend,
   combos = [],
   installedNames = null,
 }: CollectSkillsOptions): SkillEntry[] {
+  const detectedIds = new Set(detected.map((tech) => tech.id));
   const skillMap = new Map<string, SkillEntry>();
   const skills: SkillEntry[] = [];
 
@@ -635,6 +640,7 @@ export function collectSkills({
   }
 
   for (const tech of detected) {
+    if (!hasApplicableSkills(tech, detectedIds)) continue;
     for (const skill of tech.skills) {
       addSkill(skill, tech.name);
     }

@@ -21,6 +21,7 @@ export interface Technology {
   name: string;
   detect: DetectConfig;
   skills: string[];
+  skillRequires?: string[];
 }
 
 export interface ComboSkill {
@@ -831,6 +832,7 @@ export const SKILLS_MAP: Technology[] = [
         patterns: ["Microsoft.NET.Sdk.Web"],
       },
     },
+    skillRequires: ["csharp"],
     skills: ["github/awesome-copilot/containerize-aspnetcore", "openai/skills/aspnet-core"],
   },
   {
@@ -842,6 +844,7 @@ export const SKILLS_MAP: Technology[] = [
         patterns: ["Microsoft.NET.Sdk.BlazorWebAssembly", "Microsoft.AspNetCore.Components"],
       },
     },
+    skillRequires: ["csharp"],
     skills: ["github/awesome-copilot/fluentui-blazor"],
   },
   {
@@ -854,6 +857,7 @@ export const SKILLS_MAP: Technology[] = [
         patterns: ["Microsoft.AspNetCore.OpenApi", "Swashbuckle.AspNetCore"],
       },
     },
+    skillRequires: ["csharp"],
     skills: ["github/awesome-copilot/aspnet-minimal-api-openapi"],
   },
   {

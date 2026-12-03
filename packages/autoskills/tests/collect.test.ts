@@ -132,6 +132,77 @@ describe("collectSkills", () => {
     deepStrictEqual(skills, []);
   });
 
+  const aspNetSkills = [
+    "github/awesome-copilot/containerize-aspnetcore",
+    "openai/skills/aspnet-core",
+    "github/awesome-copilot/fluentui-blazor",
+    "github/awesome-copilot/aspnet-minimal-api-openapi",
+  ];
+  const aspNetProject =
+    '<Project Sdk="Microsoft.NET.Sdk.Web"><ItemGroup><PackageReference Include="Microsoft.AspNetCore.Components" /><PackageReference Include="Microsoft.AspNetCore.OpenApi" /></ItemGroup></Project>';
+
+  it("detects ASP.NET technologies but omits C#-specific skills for VB.NET projects", () => {
+    writeFile(tmp.path, "Web.vbproj", aspNetProject);
+    const result = detectTechnologies(tmp.path);
+    for (const id of ["aspnetcore", "aspnet-blazor", "aspnet-minimal-api"]) {
+      ok(result.detected.some((tech) => tech.id === id));
+    }
+    const skills = collectSkills(result);
+    for (const skill of aspNetSkills) {
+      ok(!skills.some((entry) => entry.skill === skill));
+    }
+    ok(skills.some((entry) => entry.skill.endsWith("/vbnet-best-practices")));
+  });
+
+  it("omits C#-specific ASP.NET skills from VB.NET projects with appsettings.json", () => {
+    writeFile(tmp.path, "Web.vbproj", '<Project Sdk="Microsoft.NET.Sdk" />');
+    writeFile(tmp.path, "appsettings.json", "{}");
+    const result = detectTechnologies(tmp.path);
+    ok(result.detected.some((tech) => tech.id === "aspnet-minimal-api"));
+    const skills = collectSkills(result);
+    for (const skill of aspNetSkills) {
+      ok(!skills.some((entry) => entry.skill === skill));
+    }
+  });
+
+  it("preserves all existing ASP.NET skills in C# projects", () => {
+    writeFile(tmp.path, "Web.csproj", aspNetProject);
+    const skills = collectSkills(detectTechnologies(tmp.path));
+    for (const skill of aspNetSkills) {
+      ok(skills.some((entry) => entry.skill === skill));
+    }
+  });
+
+  it("preserves ASP.NET and VB.NET skills in mixed-language solutions", () => {
+    writeFile(tmp.path, "src/Web/Web.csproj", aspNetProject);
+    writeFile(tmp.path, "src/Library/Library.vbproj", '<Project Sdk="Microsoft.NET.Sdk" />');
+    const skills = collectSkills(detectTechnologies(tmp.path));
+    for (const skill of aspNetSkills) {
+      ok(skills.some((entry) => entry.skill === skill));
+    }
+    ok(skills.some((entry) => entry.skill.endsWith("/vbnet-best-practices")));
+    strictEqual(new Set(skills.map(({ skill }) => skill)).size, skills.length);
+  });
+
+  it("requires C# detection before recommending C#-specific ASP.NET skills", () => {
+    writeFile(tmp.path, "appsettings.json", "{}");
+    const result = detectTechnologies(tmp.path);
+    ok(result.detected.some((tech) => tech.id === "aspnetcore"));
+    ok(result.detected.some((tech) => tech.id === "aspnet-minimal-api"));
+    const skills = collectSkills(result);
+    for (const skill of aspNetSkills) {
+      ok(!skills.some((entry) => entry.skill === skill));
+    }
+  });
+
+  it("does not recommend C#-specific ASP.NET skills for F# projects", () => {
+    writeFile(tmp.path, "Web.fsproj", aspNetProject);
+    const skills = collectSkills(detectTechnologies(tmp.path));
+    for (const skill of aspNetSkills) {
+      ok(!skills.some((entry) => entry.skill === skill));
+    }
+  });
+
   it("adds frontend bonus skills for frontend projects", () => {
     const detected = [
       {

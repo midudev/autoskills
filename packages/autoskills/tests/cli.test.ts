@@ -367,6 +367,23 @@ describe("CLI", () => {
       ok(!output.includes("dotnet-best-practices"));
     });
 
+    it("does not suggest C#-specific ASP.NET skills for VB.NET projects", () => {
+      writeFile(
+        tmp.path,
+        "Web.vbproj",
+        '<Project Sdk="Microsoft.NET.Sdk.Web"><ItemGroup><PackageReference Include="Microsoft.AspNetCore.Components" /><PackageReference Include="Microsoft.AspNetCore.OpenApi" /></ItemGroup></Project>',
+      );
+      writeFile(tmp.path, "appsettings.json", "{}");
+      const output = run(["--dry-run"], tmp.path);
+      ok(output.includes("Visual Basic .NET"));
+      ok(output.includes("ASP.NET Minimal API"));
+      ok(output.includes("vbnet-best-practices"));
+      ok(!output.includes("aspnet-minimal-api-openapi"));
+      ok(!output.includes("containerize-aspnetcore"));
+      ok(!output.includes("openai/skills/aspnet-core"));
+      ok(!output.includes("fluentui-blazor"));
+    });
+
     it("detects Rust from Cargo.toml", () => {
       writeFile(tmp.path, "Cargo.toml", '[package]\nname = "my-crate"\nversion = "0.1.0"');
       const output = run(["--dry-run"], tmp.path);
