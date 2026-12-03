@@ -2,7 +2,13 @@ import { resolve, dirname, join } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import { detectTechnologies, collectSkills, detectAgents, getInstalledSkillNames } from "./lib.ts";
+import {
+  detectTechnologies,
+  collectSkills,
+  detectAgents,
+  getInstalledSkillNames,
+  hasApplicableSkills,
+} from "./lib.ts";
 import type { SkillEntry, Technology, ComboSkill } from "./lib.ts";
 import {
   log,
@@ -119,8 +125,9 @@ function showHelp(): void {
 
 function printDetected(detected: Technology[], combos: ComboSkill[], isFrontend: boolean): void {
   if (detected.length > 0) {
-    const withSkills = detected.filter((t) => t.skills.length > 0);
-    const withoutSkills = detected.filter((t) => t.skills.length === 0);
+    const detectedIds = new Set(detected.map((tech) => tech.id));
+    const withSkills = detected.filter((t) => hasApplicableSkills(t, detectedIds));
+    const withoutSkills = detected.filter((t) => !hasApplicableSkills(t, detectedIds));
     const allTech = [...withSkills, ...withoutSkills];
 
     log(cyan("   ◆ ") + bold("Detected technologies:"));
@@ -130,7 +137,7 @@ function printDetected(detected: Technology[], combos: ComboSkill[], isFrontend:
     const colWidth = Math.max(...allTech.map((t) => t.name.length)) + 3;
 
     const formatTech = (tech: Technology): string => {
-      const hasSkills = tech.skills.length > 0;
+      const hasSkills = hasApplicableSkills(tech, detectedIds);
       const icon = hasSkills ? green("✔") : dim("●");
       const name = tech.name.padEnd(colWidth);
       return `${icon} ${hasSkills ? name : dim(name)}`;

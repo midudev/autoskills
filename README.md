@@ -53,7 +53,7 @@ Run `npx autoskills ui` to browse the skills installed in your project in a loca
 Built to work across modern frontend, backend, mobile, cloud, and media stacks.
 
 - **Frameworks & UI:** React, Next.js, Vue, Nuxt, Svelte, Angular, Astro, Tailwind CSS, shadcn/ui, GSAP, Three.js
-- **Languages & Runtimes:** TypeScript, Node.js, Go, Bun, Dart
+- **Languages & Runtimes:** TypeScript, Node.js, Go, Bun, Dart, .NET, C#, Visual Basic .NET
 - **Backend & APIs:** Express, Hono, NestJS, Spring Boot
 - **Mobile & Desktop:** Expo, React Native, Flutter, SwiftUI, Android, Kotlin Multiplatform, Tauri, Electron
 - **Data & Storage:** Supabase, Neon, Prisma, Drizzle ORM, Zod, React Hook Form

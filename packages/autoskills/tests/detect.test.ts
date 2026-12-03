@@ -702,6 +702,132 @@ plugins {
     ok(detected.some((t) => t.id === "dotnet"));
   });
 
+  it("detects legacy .NET Framework C# projects without an SDK attribute", () => {
+    writeFile(
+      tmp.path,
+      "Legacy.CSPROJ",
+      '<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003"><PropertyGroup><TargetFrameworkVersion>v4.8</TargetFrameworkVersion></PropertyGroup></Project>',
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "dotnet"));
+    ok(detected.some((t) => t.id === "csharp"));
+  });
+
+  it("does not detect C# in an F# project", () => {
+    writeFile(tmp.path, "Library.fsproj", '<Project Sdk="Microsoft.NET.Sdk" />');
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "dotnet"));
+    ok(!detected.some((t) => t.id === "csharp"));
+  });
+
+  it("detects SDK-style VB.NET projects as .NET but not C#", () => {
+    writeFile(tmp.path, "Source/Library/Library.vbproj", '<Project Sdk="Microsoft.NET.Sdk" />');
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "dotnet"));
+    ok(!detected.some((t) => t.id === "csharp"));
+  });
+
+  it("detects legacy VB.NET projects as .NET but not C#", () => {
+    writeFile(
+      tmp.path,
+      "Source/Legacy/Legacy.VBPROJ",
+      '<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003"><PropertyGroup><TargetFrameworkVersion>v4.8</TargetFrameworkVersion></PropertyGroup></Project>',
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "dotnet"));
+    ok(!detected.some((t) => t.id === "csharp"));
+  });
+
+  it("does not infer C# from shared MSBuild props", () => {
+    writeFile(tmp.path, "Directory.Build.props", "<Project><PropertyGroup /></Project>");
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "dotnet"));
+    ok(!detected.some((t) => t.id === "csharp"));
+  });
+
+  it("detects C# when a solution contains both C# and VB.NET projects", () => {
+    writeFile(tmp.path, "src/Library/Library.vbproj", '<Project Sdk="Microsoft.NET.Sdk" />');
+    writeFile(tmp.path, "src/Tests/Tests.csproj", '<Project Sdk="Microsoft.NET.Sdk" />');
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "dotnet"));
+    ok(detected.some((t) => t.id === "csharp"));
+  });
+
+  it("detects .NET project SDKs consistently in nested directories", () => {
+    writeFile(
+      tmp.path,
+      "Source/Solutions/Web/App/App.csproj",
+      '<Project Sdk="Microsoft.NET.Sdk.Web" />',
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "dotnet"));
+    ok(detected.some((t) => t.id === "csharp"));
+    ok(detected.some((t) => t.id === "aspnetcore"));
+  });
+
+  it("scans Visual Basic project content for .NET technologies", () => {
+    writeFile(
+      tmp.path,
+      "Source/Library/Library.vbproj",
+      '<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Microsoft.AspNetCore.OpenApi" /></ItemGroup></Project>',
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "aspnet-minimal-api"));
+    ok(!detected.some((t) => t.id === "csharp"));
+  });
+
+  it("ignores .NET project files in generated or hidden directories", () => {
+    writeFile(tmp.path, "bin/Generated.csproj", '<Project Sdk="Microsoft.NET.Sdk.Web" />');
+    writeFile(tmp.path, "obj/Generated.vbproj", '<Project Sdk="Microsoft.NET.Sdk" />');
+    writeFile(tmp.path, ".vs/Generated.fsproj", '<Project Sdk="Microsoft.NET.Sdk" />');
+    const { detected } = detectTechnologies(tmp.path);
+    ok(!detected.some((t) => t.id === "dotnet"));
+    ok(!detected.some((t) => t.id === "csharp"));
+    ok(!detected.some((t) => t.id === "aspnetcore"));
+  });
+
+  it("detects VB.NET from an SDK-style project without package.json", () => {
+    writeFile(tmp.path, "Source/Library/Library.vbproj", '<Project Sdk="Microsoft.NET.Sdk" />');
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "vbnet"));
+    ok(detected.some((t) => t.id === "dotnet"));
+    ok(!detected.some((t) => t.id === "csharp"));
+  });
+
+  it("detects legacy VB.NET with a case-insensitive project extension", () => {
+    writeFile(
+      tmp.path,
+      "Legacy.VBPROJ",
+      '<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003"><PropertyGroup><TargetFrameworkVersion>v4.8</TargetFrameworkVersion></PropertyGroup></Project>',
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "vbnet"));
+  });
+
+  it("detects both languages in mixed C# and VB.NET solutions", () => {
+    writeFile(tmp.path, "src/Library/Library.vbproj", '<Project Sdk="Microsoft.NET.Sdk" />');
+    writeFile(tmp.path, "src/Tests/Tests.csproj", '<Project Sdk="Microsoft.NET.Sdk" />');
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "vbnet"));
+    ok(detected.some((t) => t.id === "csharp"));
+  });
+
+  it("does not detect VB.NET from C# or F# projects or a shared MSBuild props file", () => {
+    writeFile(tmp.path, "App.csproj", '<Project Sdk="Microsoft.NET.Sdk" />');
+    writeFile(tmp.path, "Library.fsproj", '<Project Sdk="Microsoft.NET.Sdk" />');
+    writeFile(tmp.path, "Directory.Build.props", "<Project><PropertyGroup /></Project>");
+    const { detected } = detectTechnologies(tmp.path);
+    ok(!detected.some((t) => t.id === "vbnet"));
+  });
+
+  it("ignores VB.NET projects in generated and hidden directories", () => {
+    writeFile(tmp.path, "bin/Generated.vbproj", "<Project />");
+    writeFile(tmp.path, "obj/Generated.vbproj", "<Project />");
+    writeFile(tmp.path, ".vs/Generated.vbproj", "<Project />");
+    const { detected } = detectTechnologies(tmp.path);
+    ok(!detected.some((t) => t.id === "vbnet"));
+  });
+
   it("detects ASP.NET Core from .csproj with Web SDK", () => {
     writePackageJson(tmp.path);
     writeFile(tmp.path, "MyWebApp.csproj", '<Project Sdk="Microsoft.NET.Sdk.Web">');

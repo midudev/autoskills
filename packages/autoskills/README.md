@@ -101,19 +101,20 @@ If `claude-code` is auto-detected or passed with `-a`, `autoskills` writes a `CL
 
 ### Runtimes & Tooling
 
-| Technology | Detected from                                                |
-| ---------- | ------------------------------------------------------------ |
-| TypeScript | `typescript` package or `tsconfig.json`                      |
-| Node.js    | `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `.nvmrc` |
-| Bun        | `bun.lockb`, `bun.lock`, `bunfig.toml`                       |
-| Dart       | `pubspec.yaml`                                               |
-| Go         | `go.mod`, `go.work`                                          |
-| Vite       | `vite` package or `vite.config.*`                            |
-| Turborepo  | `turbo` package or `turbo.json`                              |
-| Vitest     | `vitest` package or `vitest.config.*`                        |
-| oxlint     | `oxlint` package or `.oxlintrc.json`                         |
-| .NET       | `global.json`, `NuGet.Config`, `*.csproj`, `*.sln`           |
-| C#         | `*.csproj`, `*.sln`                                          |
+| Technology | Detected from                                                     |
+| ---------- | ----------------------------------------------------------------- |
+| TypeScript | `typescript` package or `tsconfig.json`                           |
+| Node.js    | `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `.nvmrc`      |
+| Bun        | `bun.lockb`, `bun.lock`, `bunfig.toml`                            |
+| Dart       | `pubspec.yaml`                                                    |
+| Go         | `go.mod`, `go.work`                                               |
+| Vite       | `vite` package or `vite.config.*`                                 |
+| Turborepo  | `turbo` package or `turbo.json`                                   |
+| Vitest     | `vitest` package or `vitest.config.*`                             |
+| oxlint     | `oxlint` package or `.oxlintrc.json`                              |
+| .NET       | `global.json`, `NuGet.Config`, `*.csproj`, `*.fsproj`, `*.vbproj` |
+| C#         | `*.csproj`                                                        |
+| VB.NET     | `*.vbproj`                                                        |
 
 ### Backend & Data
 
