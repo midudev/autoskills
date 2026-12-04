@@ -945,6 +945,117 @@ plugins {
     ok(!detected.some((t) => t.id === "wpf"));
   });
 
+  it("detects conditional Windows Forms properties", () => {
+    writeFile(
+      tmp.path,
+      "App.vbproj",
+      '<Project><PropertyGroup><UseWindowsForms Condition="true">true</UseWindowsForms></PropertyGroup></Project>',
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "winforms"));
+    ok(!detected.some((t) => t.id === "wpf"));
+  });
+
+  it("detects conditional WPF properties with single-quoted attributes", () => {
+    writeFile(
+      tmp.path,
+      "App.csproj",
+      "<Project><PropertyGroup><UseWPF Condition='true'> TRUE </UseWPF></PropertyGroup></Project>",
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "wpf"));
+    ok(!detected.some((t) => t.id === "winforms"));
+  });
+
+  it("detects Windows Forms references when Include is not the first attribute", () => {
+    writeFile(
+      tmp.path,
+      "App.vbproj",
+      '<Project><ItemGroup><Reference Condition="true" Include="System.Windows.Forms, Version=4.0.0.0" /></ItemGroup></Project>',
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "winforms"));
+    ok(!detected.some((t) => t.id === "wpf"));
+  });
+
+  it("detects WPF references with reordered single-quoted attributes", () => {
+    writeFile(
+      tmp.path,
+      "App.csproj",
+      "<Project><ItemGroup><Reference Condition='true' Include='PresentationFramework' /></ItemGroup></Project>",
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "wpf"));
+    ok(!detected.some((t) => t.id === "winforms"));
+  });
+
+  it("ignores false desktop properties even when they have attributes", () => {
+    writeFile(
+      tmp.path,
+      "App.vbproj",
+      '<Project><PropertyGroup><UseWindowsForms Condition="true">false</UseWindowsForms><UseWPF Condition="true">false</UseWPF></PropertyGroup></Project>',
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(!detected.some((t) => t.id === "winforms"));
+    ok(!detected.some((t) => t.id === "wpf"));
+  });
+
+  it("does not mistake other attributes or similarly named assemblies for desktop references", () => {
+    writeFile(
+      tmp.path,
+      "App.csproj",
+      `<Project><ItemGroup>
+        <Reference Condition='Include="System.Windows.Forms"' Include="Other" />
+        <Reference Update="PresentationFramework" />
+        <Other Include="PresentationFramework" />
+        <Reference Include="System.Windows.Forms.Design" />
+        <Reference Include="PresentationFramework.Extra" />
+      </ItemGroup></Project>`,
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(!detected.some((t) => t.id === "winforms"));
+    ok(!detected.some((t) => t.id === "wpf"));
+  });
+
+  it("detects shared desktop settings in nested Directory.Build.props files", () => {
+    writeFile(
+      tmp.path,
+      "src/Directory.Build.props",
+      "<Project><PropertyGroup><UseWPF>true</UseWPF></PropertyGroup></Project>",
+    );
+    writeFile(
+      tmp.path,
+      "src/Forms/Directory.Build.props",
+      "<Project><PropertyGroup><UseWindowsForms>true</UseWindowsForms></PropertyGroup></Project>",
+    );
+    writeFile(tmp.path, "src/App/App.csproj", "<Project />");
+    writeFile(tmp.path, "src/Forms/App.vbproj", "<Project />");
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "winforms"));
+    ok(detected.some((t) => t.id === "wpf"));
+  });
+
+  it("ignores nested Directory.Build.props files in excluded directories", () => {
+    const props = "<Project><UseWindowsForms>true</UseWindowsForms><UseWPF>true</UseWPF></Project>";
+    for (const dir of ["src/bin", "src/obj", "src/.vs"]) {
+      writeFile(tmp.path, dir + "/Directory.Build.props", props);
+    }
+    writeFile(tmp.path, "src/App/App.csproj", "<Project />");
+    const { detected } = detectTechnologies(tmp.path);
+    ok(!detected.some((t) => t.id === "winforms"));
+    ok(!detected.some((t) => t.id === "wpf"));
+  });
+
+  it("keeps the existing depth limit for nested Directory.Build.props files", () => {
+    writeFile(
+      tmp.path,
+      "a/b/c/d/e/Directory.Build.props",
+      "<Project><UseWPF>true</UseWPF></Project>",
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(!detected.some((t) => t.id === "wpf"));
+  });
+
   it("detects ASP.NET Core from .csproj with Web SDK", () => {
     writePackageJson(tmp.path);
     writeFile(tmp.path, "MyWebApp.csproj", '<Project Sdk="Microsoft.NET.Sdk.Web">');

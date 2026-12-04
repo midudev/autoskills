@@ -172,7 +172,8 @@ function dotNetLayoutCandidatePaths(projectDir: string): string[] {
           lower.endsWith(".slnx") ||
           lower.endsWith(".csproj") ||
           lower.endsWith(".fsproj") ||
-          lower.endsWith(".vbproj")
+          lower.endsWith(".vbproj") ||
+          lower === "directory.build.props"
         ) {
           add(join(dir, e.name));
         }

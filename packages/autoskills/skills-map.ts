@@ -829,8 +829,8 @@ export const SKILLS_MAP: Technology[] = [
       configFileContent: {
         scanDotNetLayout: true,
         patterns: [
-          /<UseWindowsForms\s*>\s*true\s*<\/UseWindowsForms\s*>/i,
-          /<Reference\s+Include\s*=\s*["']System\.Windows\.Forms(?:,|["'])/i,
+          /<UseWindowsForms(?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s*>\s*true\s*<\/UseWindowsForms\s*>/i,
+          /<Reference(?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s+Include\s*=\s*(["'])System\.Windows\.Forms(?:,[^"']*)?\1/i,
         ],
       },
     },
@@ -843,8 +843,8 @@ export const SKILLS_MAP: Technology[] = [
       configFileContent: {
         scanDotNetLayout: true,
         patterns: [
-          /<UseWPF\s*>\s*true\s*<\/UseWPF\s*>/i,
-          /<Reference\s+Include\s*=\s*["']PresentationFramework(?:,|["'])/i,
+          /<UseWPF(?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s*>\s*true\s*<\/UseWPF\s*>/i,
+          /<Reference(?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s+Include\s*=\s*(["'])PresentationFramework(?:,[^"']*)?\1/i,
         ],
       },
     },
