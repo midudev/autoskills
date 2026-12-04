@@ -36,6 +36,29 @@ pnpm run hooks:install
 
 This configures Git to use the versioned hooks in `.githooks/`. The pre-commit hook formats staged files and adds the formatted result to the commit automatically.
 
+### Existing Windows checkouts
+
+The repository's `.gitattributes` keeps regular text files in LF format and preserves audited registry files byte-for-byte. However, updating an existing checkout created with `core.autocrlf=true` may leave previously converted CRLF files unchanged.
+
+Before updating, save any local work (for example, commit it on a separate local branch or use `git stash push --include-untracked`). Keep a backup of any other important local files. The safest solution is to clone the updated repository into a new directory, leaving the original checkout intact.
+
+To repair an existing checkout instead, first ensure it contains the new `.gitattributes` and that all intentional local changes are safely backed up. From the repository root, inspect the line endings:
+
+```sh
+git ls-files --eol
+```
+
+For affected tracked files showing `i/lf w/crlf`, including registry files and source files that fail formatting checks, remove only the affected working-tree copy and restore it from the index. For example, in Windows CMD:
+
+```cmd
+del "packages\autoskills\lib.ts"
+git checkout-index --force --index -- packages/autoskills/lib.ts
+```
+
+Repeat for the affected files only. Do not remove files containing unsaved changes or normalize intentionally CRLF registry entries; the registry must retain its original bytes.
+
+Verify the repaired checkout with `git status --short`, `pnpm run fmt:check` from the repository root, and `pnpm run validate:registry` from `packages/autoskills`. If many files are affected, prefer a fresh clone.
+
 ## 5. Get the style right
 
 Your patch should follow the same coding conventions and style as the rest of the project. Please ensure:
