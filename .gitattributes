@@ -1,0 +1,4 @@
+* text=auto eol=lf
+
+# Audited registry files are hashed byte-for-byte; never normalize their line endings.
+packages/autoskills/skills-registry/** -text !eol
