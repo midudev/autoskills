@@ -2,7 +2,7 @@
 
 export interface ConfigFileContentBlock {
   files?: string[];
-  patterns: string[];
+  patterns: (string | RegExp)[];
   scanGradleLayout?: boolean;
   scanDotNetLayout?: boolean;
 }
@@ -21,6 +21,7 @@ export interface Technology {
   name: string;
   detect: DetectConfig;
   skills: string[];
+  skillRequires?: string[];
 }
 
 export interface ComboSkill {
@@ -786,27 +787,20 @@ export const SKILLS_MAP: Technology[] = [
         "Directory.Build.props",
         "Directory.Packages.props",
       ],
-      configFileContent: {
-        scanDotNetLayout: true,
-        patterns: ['<Project Sdk="Microsoft.NET.Sdk'],
-      },
+      fileExtensions: [".csproj", ".fsproj", ".vbproj"],
     },
-    skills: [
-      "github/awesome-copilot/dotnet-best-practices",
-      "github/awesome-copilot/dotnet-design-pattern-review",
-      "github/awesome-copilot/dotnet-upgrade",
-    ],
+    skills: [],
   },
   {
     id: "csharp",
     name: "C#",
     detect: {
-      configFileContent: {
-        scanDotNetLayout: true,
-        patterns: ["<Project", "Microsoft.NET.Sdk"],
-      },
+      fileExtensions: [".csproj"],
     },
     skills: [
+      "github/awesome-copilot/dotnet-best-practices",
+      "github/awesome-copilot/dotnet-design-pattern-review",
+      "github/awesome-copilot/dotnet-upgrade",
       "github/awesome-copilot/csharp-xunit",
       "github/awesome-copilot/csharp-async",
       "github/awesome-copilot/csharp-docs",
@@ -814,6 +808,47 @@ export const SKILLS_MAP: Technology[] = [
       "github/awesome-copilot/csharp-mstest",
       "github/awesome-copilot/csharp-tunit",
     ],
+  },
+  {
+    id: "vbnet",
+    name: "Visual Basic .NET",
+    detect: {
+      fileExtensions: [".vbproj"],
+    },
+    skills: [
+      "ElektroStudios/dotnet-agent-skills/vbnet-best-practices",
+      "ElektroStudios/dotnet-agent-skills/vbnet-async",
+      "ElektroStudios/dotnet-agent-skills/vbnet-docs",
+      "ElektroStudios/dotnet-agent-skills/vbnet-xunit",
+    ],
+  },
+  {
+    id: "winforms",
+    name: "Windows Forms",
+    detect: {
+      configFileContent: {
+        scanDotNetLayout: true,
+        patterns: [
+          /<UseWindowsForms(?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s*>\s*true\s*<\/UseWindowsForms\s*>/i,
+          /<Reference(?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s+Include\s*=\s*(["'])System\.Windows\.Forms(?:,[^"']*)?\1/i,
+        ],
+      },
+    },
+    skills: ["ElektroStudios/dotnet-agent-skills/dotnet-winforms"],
+  },
+  {
+    id: "wpf",
+    name: "WPF",
+    detect: {
+      configFileContent: {
+        scanDotNetLayout: true,
+        patterns: [
+          /<UseWPF(?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s*>\s*true\s*<\/UseWPF\s*>/i,
+          /<Reference(?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s+Include\s*=\s*(["'])PresentationFramework(?:,[^"']*)?\1/i,
+        ],
+      },
+    },
+    skills: ["ElektroStudios/dotnet-agent-skills/dotnet-wpf"],
   },
   {
     id: "aspnetcore",
@@ -825,6 +860,7 @@ export const SKILLS_MAP: Technology[] = [
         patterns: ["Microsoft.NET.Sdk.Web"],
       },
     },
+    skillRequires: ["csharp"],
     skills: ["github/awesome-copilot/containerize-aspnetcore", "openai/skills/aspnet-core"],
   },
   {
@@ -836,6 +872,7 @@ export const SKILLS_MAP: Technology[] = [
         patterns: ["Microsoft.NET.Sdk.BlazorWebAssembly", "Microsoft.AspNetCore.Components"],
       },
     },
+    skillRequires: ["csharp"],
     skills: ["github/awesome-copilot/fluentui-blazor"],
   },
   {
@@ -848,6 +885,7 @@ export const SKILLS_MAP: Technology[] = [
         patterns: ["Microsoft.AspNetCore.OpenApi", "Swashbuckle.AspNetCore"],
       },
     },
+    skillRequires: ["csharp"],
     skills: ["github/awesome-copilot/aspnet-minimal-api-openapi"],
   },
   {

@@ -92,6 +92,13 @@ If `claude-code` is auto-detected or passed with `-a`, `autoskills` writes a `CL
 | Blazor               | `.csproj` with `Microsoft.NET.Sdk.BlazorWebAssembly` or `Microsoft.AspNetCore.Components`                                                         |
 | ASP.NET Minimal API  | `.csproj` with `Microsoft.AspNetCore.OpenApi` or `Swashbuckle.AspNetCore`                                                                         |
 
+### Windows Desktop
+
+| Technology    | Detected from                                         |
+| ------------- | ----------------------------------------------------- |
+| Windows Forms | `UseWindowsForms` or `System.Windows.Forms` reference |
+| WPF           | `UseWPF` or `PresentationFramework` reference         |
+
 ### Styling & UI
 
 | Technology   | Detected from                                             |
@@ -101,19 +108,20 @@ If `claude-code` is auto-detected or passed with `-a`, `autoskills` writes a `CL
 
 ### Runtimes & Tooling
 
-| Technology | Detected from                                                |
-| ---------- | ------------------------------------------------------------ |
-| TypeScript | `typescript` package or `tsconfig.json`                      |
-| Node.js    | `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `.nvmrc` |
-| Bun        | `bun.lockb`, `bun.lock`, `bunfig.toml`                       |
-| Dart       | `pubspec.yaml`                                               |
-| Go         | `go.mod`, `go.work`                                          |
-| Vite       | `vite` package or `vite.config.*`                            |
-| Turborepo  | `turbo` package or `turbo.json`                              |
-| Vitest     | `vitest` package or `vitest.config.*`                        |
-| oxlint     | `oxlint` package or `.oxlintrc.json`                         |
-| .NET       | `global.json`, `NuGet.Config`, `*.csproj`, `*.sln`           |
-| C#         | `*.csproj`, `*.sln`                                          |
+| Technology | Detected from                                                     |
+| ---------- | ----------------------------------------------------------------- |
+| TypeScript | `typescript` package or `tsconfig.json`                           |
+| Node.js    | `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `.nvmrc`      |
+| Bun        | `bun.lockb`, `bun.lock`, `bunfig.toml`                            |
+| Dart       | `pubspec.yaml`                                                    |
+| Go         | `go.mod`, `go.work`                                               |
+| Vite       | `vite` package or `vite.config.*`                                 |
+| Turborepo  | `turbo` package or `turbo.json`                                   |
+| Vitest     | `vitest` package or `vitest.config.*`                             |
+| oxlint     | `oxlint` package or `.oxlintrc.json`                              |
+| .NET       | `global.json`, `NuGet.Config`, `*.csproj`, `*.fsproj`, `*.vbproj` |
+| C#         | `*.csproj`                                                        |
+| VB.NET     | `*.vbproj`                                                        |
 
 ### Backend & Data
 

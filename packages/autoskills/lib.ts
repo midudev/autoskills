@@ -156,7 +156,7 @@ function dotNetLayoutCandidatePaths(projectDir: string): string[] {
   }
 
   function scan(dir: string, depth: number): void {
-    if (depth > 2) return;
+    if (depth > 4) return;
     let entries: import("node:fs").Dirent[];
     try {
       entries = readdirSync(dir, { withFileTypes: true });
@@ -167,7 +167,14 @@ function dotNetLayoutCandidatePaths(projectDir: string): string[] {
     for (const e of entries) {
       if (e.isFile()) {
         const lower = e.name.toLowerCase();
-        if (lower.endsWith(".sln") || lower.endsWith(".csproj") || lower.endsWith(".fsproj")) {
+        if (
+          lower.endsWith(".sln") ||
+          lower.endsWith(".slnx") ||
+          lower.endsWith(".csproj") ||
+          lower.endsWith(".fsproj") ||
+          lower.endsWith(".vbproj") ||
+          lower === "directory.build.props"
+        ) {
           add(join(dir, e.name));
         }
       } else if (e.isDirectory() && !e.name.startsWith(".") && !SCAN_SKIP_DIRS.has(e.name)) {
@@ -477,7 +484,14 @@ function detectTechnologiesInDir(
         for (const filePath of paths) {
           const content = cachedRead(filePath);
           if (content === null) continue;
-          if (patterns.some((p) => content.includes(p))) {
+          const searchable = cfg.scanDotNetLayout
+            ? content.replace(/<!--[\s\S]*?-->/g, "")
+            : content;
+          if (
+            patterns.some((p) =>
+              typeof p === "string" ? searchable.includes(p) : p.test(searchable),
+            )
+          ) {
             found = true;
             break;
           }
@@ -605,12 +619,17 @@ interface CollectSkillsOptions {
   installedNames?: Set<string> | null;
 }
 
+export function hasApplicableSkills(tech: Technology, detectedIds: ReadonlySet<string>): boolean {
+  return tech.skills.length > 0 && (tech.skillRequires?.every((id) => detectedIds.has(id)) ?? true);
+}
+
 export function collectSkills({
   detected,
   isFrontend,
   combos = [],
   installedNames = null,
 }: CollectSkillsOptions): SkillEntry[] {
+  const detectedIds = new Set(detected.map((tech) => tech.id));
   const skillMap = new Map<string, SkillEntry>();
   const skills: SkillEntry[] = [];
 
@@ -629,6 +648,7 @@ export function collectSkills({
   }
 
   for (const tech of detected) {
+    if (!hasApplicableSkills(tech, detectedIds)) continue;
     for (const skill of tech.skills) {
       addSkill(skill, tech.name);
     }

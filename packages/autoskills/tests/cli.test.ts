@@ -355,6 +355,49 @@ describe("CLI", () => {
       ok(output.includes("wp-block-themes"));
     });
 
+    it("suggests VB.NET skills without C# skills for a Visual Basic project", () => {
+      writeFile(tmp.path, "Source/Library/Library.vbproj", '<Project Sdk="Microsoft.NET.Sdk" />');
+      const output = run(["--dry-run"], tmp.path);
+      ok(output.includes("Visual Basic .NET"));
+      ok(output.includes("vbnet-best-practices"));
+      ok(output.includes("vbnet-async"));
+      ok(output.includes("vbnet-docs"));
+      ok(output.includes("vbnet-xunit"));
+      ok(!output.includes("csharp-xunit"));
+      ok(!output.includes("dotnet-best-practices"));
+    });
+
+    it("does not suggest C#-specific ASP.NET skills for VB.NET projects", () => {
+      writeFile(
+        tmp.path,
+        "Web.vbproj",
+        '<Project Sdk="Microsoft.NET.Sdk.Web"><ItemGroup><PackageReference Include="Microsoft.AspNetCore.Components" /><PackageReference Include="Microsoft.AspNetCore.OpenApi" /></ItemGroup></Project>',
+      );
+      writeFile(tmp.path, "appsettings.json", "{}");
+      const output = run(["--dry-run"], tmp.path);
+      ok(output.includes("Visual Basic .NET"));
+      ok(output.includes("ASP.NET Minimal API"));
+      ok(output.includes("vbnet-best-practices"));
+      ok(!output.includes("aspnet-minimal-api-openapi"));
+      ok(!output.includes("containerize-aspnetcore"));
+      ok(!output.includes("openai/skills/aspnet-core"));
+      ok(!output.includes("fluentui-blazor"));
+    });
+
+    it("suggests Windows desktop skills for mixed VB.NET and C# projects", () => {
+      writeFile(
+        tmp.path,
+        "Forms.vbproj",
+        "<Project><UseWindowsForms>true</UseWindowsForms></Project>",
+      );
+      writeFile(tmp.path, "Wpf.csproj", "<Project><UseWPF>true</UseWPF></Project>");
+      const output = run(["--dry-run"], tmp.path);
+      ok(output.includes("Windows Forms"));
+      ok(output.includes("WPF"));
+      ok(output.includes("dotnet-winforms"));
+      ok(output.includes("dotnet-wpf"));
+    });
+
     it("detects Rust from Cargo.toml", () => {
       writeFile(tmp.path, "Cargo.toml", '[package]\nname = "my-crate"\nversion = "0.1.0"');
       const output = run(["--dry-run"], tmp.path);
