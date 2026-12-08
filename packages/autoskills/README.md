@@ -92,6 +92,12 @@ If `claude-code` is auto-detected or passed with `-a`, `autoskills` writes a `CL
 | Blazor               | `.csproj` with `Microsoft.NET.Sdk.BlazorWebAssembly` or `Microsoft.AspNetCore.Components`                                                         |
 | ASP.NET Minimal API  | `.csproj` with `Microsoft.AspNetCore.OpenApi` or `Swashbuckle.AspNetCore`                                                                         |
 
+### Windows Desktop
+
+| Technology    | Detected from                                                               |
+| ------------- | --------------------------------------------------------------------------- |
+| Windows Forms | `UseWindowsForms=true` or `System.Windows.Forms` reference in MSBuild files |
+
 ### Styling & UI
 
 | Technology   | Detected from                                             |

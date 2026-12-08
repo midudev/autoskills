@@ -27,6 +27,22 @@ describe("collectSkills", () => {
     deepStrictEqual(skills[0].sources, ["React"]);
   });
 
+  it("collects the official Windows Forms skill once for mixed .NET projects", () => {
+    const project = "<Project><UseWindowsForms>true</UseWindowsForms></Project>";
+    writeFile(tmp.path, "CSharp/App.csproj", project);
+    writeFile(tmp.path, "VisualBasic/App.vbproj", project);
+    const skills = collectSkills(detectTechnologies(tmp.path));
+    const winforms = skills.filter((s) => s.skill === "dotnet/skills/winforms-expert");
+    strictEqual(winforms.length, 1);
+    deepStrictEqual(winforms[0].sources, ["Windows Forms"]);
+  });
+
+  it("does not collect the Windows Forms skill for ordinary .NET projects", () => {
+    writeFile(tmp.path, "App.vbproj", '<Project Sdk="Microsoft.NET.Sdk" />');
+    const skills = collectSkills(detectTechnologies(tmp.path));
+    ok(!skills.some((s) => s.skill === "dotnet/skills/winforms-expert"));
+  });
+
   it("deduplicates skills shared across technologies", () => {
     const detected = [
       { id: "a", name: "Tech A", detect: {}, skills: ["shared/repo/my-skill"] },

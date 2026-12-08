@@ -786,6 +786,109 @@ plugins {
     ok(!detected.some((t) => t.id === "aspnetcore"));
   });
 
+  it("detects Windows Forms in SDK-style C# projects", () => {
+    writeFile(
+      tmp.path,
+      "App.csproj",
+      '<Project Sdk="Microsoft.NET.Sdk"><UseWindowsForms>true</UseWindowsForms></Project>',
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "winforms"));
+  });
+
+  it("detects conditional Windows Forms properties in nested VB.NET projects", () => {
+    writeFile(
+      tmp.path,
+      "src/App/App.VBPROJ",
+      "<Project><UseWindowsForms Condition='true'> TRUE </UseWindowsForms></Project>",
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "winforms"));
+    ok(!detected.some((t) => t.id === "csharp"));
+  });
+
+  it("detects legacy Windows Forms assembly references", () => {
+    writeFile(
+      tmp.path,
+      "App.vbproj",
+      '<Project><ItemGroup><Reference Include="System.Windows.Forms" /></ItemGroup></Project>',
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "winforms"));
+  });
+
+  it("detects Windows Forms references with reordered attributes", () => {
+    writeFile(
+      tmp.path,
+      "App.csproj",
+      '<Project><Reference Condition="true" Include="System.Windows.Forms, Version=4.0.0.0" /></Project>',
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "winforms"));
+  });
+
+  it("detects Windows Forms from nested Directory.Build.props", () => {
+    writeFile(
+      tmp.path,
+      "src/Directory.Build.props",
+      "<Project><UseWindowsForms>true</UseWindowsForms></Project>",
+    );
+    writeFile(tmp.path, "src/App/App.vbproj", "<Project />");
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "winforms"));
+  });
+
+  it("detects Windows Forms from root Directory.Build.props", () => {
+    writeFile(
+      tmp.path,
+      "Directory.Build.props",
+      "<Project><UseWindowsForms>true</UseWindowsForms></Project>",
+    );
+    writeFile(tmp.path, "App.csproj", "<Project />");
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "winforms"));
+  });
+
+  it("does not detect Windows Forms from disabled, commented or WPF-only settings", () => {
+    writeFile(
+      tmp.path,
+      "App.csproj",
+      `<Project Sdk="Microsoft.NET.Sdk.WindowsDesktop">
+        <UseWPF>true</UseWPF>
+        <UseWindowsForms Condition="true">false</UseWindowsForms>
+        <!-- <UseWindowsForms>true</UseWindowsForms> -->
+        <!-- <Reference Include="System.Windows.Forms" /> -->
+      </Project>`,
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(!detected.some((t) => t.id === "winforms"));
+  });
+
+  it("does not mistake unrelated XML attributes or assemblies for Windows Forms", () => {
+    writeFile(
+      tmp.path,
+      "App.csproj",
+      `<Project><ItemGroup>
+        <Reference Condition='Include="System.Windows.Forms"' Include="Other" />
+        <Reference Update="System.Windows.Forms" />
+        <Other Include="System.Windows.Forms" />
+        <Reference Include="System.Windows.Forms.Design" />
+      </ItemGroup></Project>`,
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(!detected.some((t) => t.id === "winforms"));
+  });
+
+  it("ignores Windows Forms markers in generated or hidden directories", () => {
+    const props = "<Project><UseWindowsForms>true</UseWindowsForms></Project>";
+    writeFile(tmp.path, "obj/App.vbproj", props);
+    writeFile(tmp.path, "bin/Directory.Build.props", props);
+    writeFile(tmp.path, ".vs/Directory.Build.props", props);
+    writeFile(tmp.path, "src/App/App.csproj", "<Project />");
+    const { detected } = detectTechnologies(tmp.path);
+    ok(!detected.some((t) => t.id === "winforms"));
+  });
+
   it("detects ASP.NET Core from .csproj with Web SDK", () => {
     writePackageJson(tmp.path);
     writeFile(tmp.path, "MyWebApp.csproj", '<Project Sdk="Microsoft.NET.Sdk.Web">');
