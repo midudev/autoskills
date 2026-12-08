@@ -786,10 +786,7 @@ export const SKILLS_MAP: Technology[] = [
         "Directory.Build.props",
         "Directory.Packages.props",
       ],
-      configFileContent: {
-        scanDotNetLayout: true,
-        patterns: ['<Project Sdk="Microsoft.NET.Sdk'],
-      },
+      fileExtensions: [".csproj", ".fsproj", ".vbproj"],
     },
     skills: [
       "github/awesome-copilot/dotnet-best-practices",
@@ -801,10 +798,7 @@ export const SKILLS_MAP: Technology[] = [
     id: "csharp",
     name: "C#",
     detect: {
-      configFileContent: {
-        scanDotNetLayout: true,
-        patterns: ["<Project", "Microsoft.NET.Sdk"],
-      },
+      fileExtensions: [".csproj"],
     },
     skills: [
       "github/awesome-copilot/csharp-xunit",

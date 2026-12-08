@@ -156,7 +156,7 @@ function dotNetLayoutCandidatePaths(projectDir: string): string[] {
   }
 
   function scan(dir: string, depth: number): void {
-    if (depth > 2) return;
+    if (depth > 4) return;
     let entries: import("node:fs").Dirent[];
     try {
       entries = readdirSync(dir, { withFileTypes: true });
@@ -167,7 +167,13 @@ function dotNetLayoutCandidatePaths(projectDir: string): string[] {
     for (const e of entries) {
       if (e.isFile()) {
         const lower = e.name.toLowerCase();
-        if (lower.endsWith(".sln") || lower.endsWith(".csproj") || lower.endsWith(".fsproj")) {
+        if (
+          lower.endsWith(".sln") ||
+          lower.endsWith(".slnx") ||
+          lower.endsWith(".csproj") ||
+          lower.endsWith(".fsproj") ||
+          lower.endsWith(".vbproj")
+        ) {
           add(join(dir, e.name));
         }
       } else if (e.isDirectory() && !e.name.startsWith(".") && !SCAN_SKIP_DIRS.has(e.name)) {
