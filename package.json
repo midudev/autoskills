@@ -22,8 +22,8 @@
     "tailwindcss": "4.3.5"
   },
   "devDependencies": {
-    "oxfmt": "0.79.0",
-    "oxlint": "1.94.0",
+    "oxfmt": "0.81.0",
+    "oxlint": "1.96.0",
     "wrangler": "4.171.0"
   },
   "engines": {
