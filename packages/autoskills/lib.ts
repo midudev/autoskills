@@ -485,7 +485,13 @@ function detectTechnologiesInDir(
           const content = cachedRead(filePath);
           if (content === null) continue;
           const searchable = cfg.scanDotNetLayout
-            ? content.replace(/<!--[\s\S]*?-->/g, "")
+            ? content
+                .replace(/<!--[\s\S]*?-->/g, "")
+                // Ignore literal false conditions without evaluating MSBuild expressions.
+                .replace(
+                  /<(PropertyGroup|ItemGroup|UseWindowsForms|Reference)(?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s+Condition\s*=\s*(?:"\s*false\s*"|'\s*false\s*')(?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s*(?:\/>|>[\s\S]*?<\/\1\s*>)/gi,
+                  "",
+                )
             : content;
           if (
             patterns.some((p) => (typeof p === "string" ? content.includes(p) : p.test(searchable)))

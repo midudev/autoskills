@@ -864,6 +864,67 @@ plugins {
     ok(!detected.some((t) => t.id === "winforms"));
   });
 
+  it("ignores Windows Forms properties with literal false conditions", () => {
+    writeFile(
+      tmp.path,
+      "App.csproj",
+      '<Project><PropertyGroup><UseWindowsForms Condition="false">true</UseWindowsForms></PropertyGroup></Project>',
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(!detected.some((t) => t.id === "winforms"));
+  });
+
+  it("ignores Windows Forms properties inside disabled property groups", () => {
+    writeFile(
+      tmp.path,
+      "Directory.Build.props",
+      "<Project><PropertyGroup Label='Desktop' Condition=' FALSE '><UseWindowsForms>true</UseWindowsForms></PropertyGroup></Project>",
+    );
+    writeFile(tmp.path, "App.vbproj", "<Project />");
+    const { detected } = detectTechnologies(tmp.path);
+    ok(!detected.some((t) => t.id === "winforms"));
+  });
+
+  it("ignores Windows Forms references with literal false conditions", () => {
+    writeFile(
+      tmp.path,
+      "App.vbproj",
+      `<Project><ItemGroup>
+        <Reference Include="System.Windows.Forms" Condition="false" />
+        <Reference Condition='False' Include='System.Windows.Forms'>
+          <Private>True</Private>
+        </Reference>
+      </ItemGroup></Project>`,
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(!detected.some((t) => t.id === "winforms"));
+  });
+
+  it("ignores Windows Forms references inside disabled item groups", () => {
+    writeFile(
+      tmp.path,
+      "App.vbproj",
+      '<Project><ItemGroup Condition="false"><Reference Include="System.Windows.Forms" /></ItemGroup></Project>',
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(!detected.some((t) => t.id === "winforms"));
+  });
+
+  it("preserves enabled and configuration-dependent Windows Forms markers", () => {
+    writeFile(
+      tmp.path,
+      "App.csproj",
+      `<Project>
+        <PropertyGroup Condition="false"><UseWindowsForms>true</UseWindowsForms></PropertyGroup>
+        <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
+          <UseWindowsForms Condition="true">true</UseWindowsForms>
+        </PropertyGroup>
+      </Project>`,
+    );
+    const { detected } = detectTechnologies(tmp.path);
+    ok(detected.some((t) => t.id === "winforms"));
+  });
+
   it("does not mistake unrelated XML attributes or assemblies for Windows Forms", () => {
     writeFile(
       tmp.path,
