@@ -190,7 +190,7 @@ The detection runs entirely locally with zero network requests until installatio
 
 ## Requirements
 
-- Node.js >= 22.6.0
+- Node.js >= 24
 
 ## License
 

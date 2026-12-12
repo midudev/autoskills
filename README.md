@@ -65,7 +65,7 @@ Built to work across modern frontend, backend, mobile, cloud, and media stacks.
 
 ## Requirements
 
-Node.js >= 22.6
+Node.js >= 24
 
 ## License
 
