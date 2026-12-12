@@ -5,8 +5,8 @@ interface Props {
 }
 
 const {
-	title = 'autoskills — Auto-install best AI skills for your project',
-	description = 'Detect your tech stack and auto-install the best AI agent skills via skills.sh. Supports React, Next.js, Vue, Astro, Tailwind, and 20+ technologies.',
+	title = 'AutoSkills — Project skill manager for AI agents',
+	description = 'Discover skills for your stack, review changes and keep your team in sync with a project lockfile. Works with React, Next.js, Vue, Astro and more.',
 } = Astro.props;
 ---
 
@@ -39,8 +39,8 @@ const {
 		<meta name="twitter:image" content="https://autoskills.sh/og.jpg" />
 		<script type="application/ld+json" set:html={JSON.stringify({
 			"@context": "https://schema.org",
-			"@type": "WebApplication",
-			"name": "autoskills",
+			"@type": "SoftwareApplication",
+			"name": "AutoSkills",
 			"url": "https://autoskills.sh",
 			"description": description,
 			"applicationCategory": "DeveloperApplication",
@@ -57,7 +57,7 @@ const {
 			}
 		})} />
 	</head>
-	<body class="bg-[#0a0a0a] text-zinc-300 min-h-screen font-mono">
+	<body class="min-h-screen font-mono">
 		<slot />
 	</body>
 </html>

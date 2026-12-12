@@ -1,21 +1,32 @@
 #!/usr/bin/env node
 
-import puppeteer from "puppeteer";
-import { fileURLToPath } from "node:url";
-import { dirname, resolve } from "node:path";
+// Run with pnpm og and the agent-browser CLI installed. No project data is read.
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { LOGO_LINES } from "../src/logo.js";
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
+const temp = mkdtempSync(join(tmpdir(), "autoskills-og-"));
+const page = join(temp, "index.html");
+const dest = fileURLToPath(new URL("../public/og.jpg", import.meta.url));
+const template = readFileSync(new URL("./generate-og.html", import.meta.url), "utf8");
+const font = readFileSync(
+  new URL("../public/fonts/GeistMono-Variable.woff2", import.meta.url),
+  "base64",
+);
+const html = template.replace("FONT_DATA", font).replace("ASCII_LOGO", LOGO_LINES);
+const browser = (...args) =>
+  execFileSync("agent-browser", ["--session", "autoskills-og-" + process.pid, ...args]);
 
-const browser = await puppeteer.launch({ headless: true });
-const page = await browser.newPage();
-await page.setViewport({ width: 1200, height: 630, deviceScaleFactor: 2 });
-await page.goto(`file://${resolve(__dirname, "generate-og.html")}`, { waitUntil: "networkidle0" });
-
-await page.screenshot({
-  path: resolve(__dirname, "..", "public", "og.jpg"),
-  type: "jpeg",
-  quality: 92,
-});
-
-await browser.close();
-console.log("✔ OG image saved to public/og.jpg");
+try {
+  writeFileSync(page, html);
+  browser("set", "viewport", "1200", "630");
+  browser("open", pathToFileURL(page).href);
+  browser("eval", "document.fonts.ready.then(() => document.fonts.check('600 30px Geist'))");
+  browser("screenshot", dest, "--screenshot-format", "jpeg", "--screenshot-quality", "93");
+} finally {
+  rmSync(temp, { recursive: true, force: true });
+  browser("close");
+}

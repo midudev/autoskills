@@ -1,5 +1,5 @@
-import { readFileSync, existsSync, readdirSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { readFileSync, existsSync, readdirSync, realpathSync } from "node:fs";
+import { join, resolve, relative, isAbsolute, sep } from "node:path";
 import { homedir } from "node:os";
 
 import type { Technology, ComboSkill, ConfigFileContentBlock } from "./skills-map.ts";
@@ -207,6 +207,7 @@ function hasFileWithExtension(
   projectDir: string,
   extensions: string[],
   maxDepth: number = 4,
+  excluded?: Set<string>,
 ): boolean {
   const normalized = new Set(
     extensions.map((ext) => (ext.startsWith(".") ? ext : `.${ext}`).toLowerCase()),
@@ -227,7 +228,8 @@ function hasFileWithExtension(
         if (normalizedExtensions.some((ext) => lowerName.endsWith(ext))) return true;
       } else if (entry.isDirectory() && depth < maxDepth) {
         if (SCAN_SKIP_DIRS.has(entry.name) || entry.name.startsWith(".")) continue;
-        if (scan(join(dir, entry.name), depth + 1)) return true;
+        if (!excluded?.has(join(dir, entry.name)) && scan(join(dir, entry.name), depth + 1))
+          return true;
       }
     }
 
@@ -239,7 +241,11 @@ function hasFileWithExtension(
 
 // ── Frontend File Scanning ───────────────────────────────────
 
-export function hasWebFrontendFiles(projectDir: string, maxDepth: number = 3): boolean {
+export function hasWebFrontendFiles(
+  projectDir: string,
+  maxDepth: number = 3,
+  excluded?: Set<string>,
+): boolean {
   function scan(dir: string, depth: number): boolean {
     let entries: import("node:fs").Dirent[];
     try {
@@ -257,7 +263,8 @@ export function hasWebFrontendFiles(projectDir: string, maxDepth: number = 3): b
         if (dot !== -1 && WEB_FRONTEND_EXTENSIONS.has(name.slice(dot))) return true;
       } else if (entry.isDirectory() && depth < maxDepth) {
         if (SCAN_SKIP_DIRS.has(entry.name) || entry.name.startsWith(".")) continue;
-        if (scan(join(dir, entry.name), depth + 1)) return true;
+        if (!excluded?.has(join(dir, entry.name)) && scan(join(dir, entry.name), depth + 1))
+          return true;
       }
     }
 
@@ -402,7 +409,7 @@ export function getAllPackageNames(pkg: Record<string, unknown> | null): string[
 }
 
 interface DetectInDirOptions {
-  skipFrontendFiles?: boolean;
+  excluded?: Set<string>;
   pkg?: Record<string, unknown> | null;
 }
 
@@ -414,7 +421,7 @@ interface DetectInDirResult {
 
 function detectTechnologiesInDir(
   dir: string,
-  { skipFrontendFiles = false, pkg: preloadedPkg }: DetectInDirOptions = {},
+  { excluded, pkg: preloadedPkg }: DetectInDirOptions = {},
 ): DetectInDirResult {
   const pkg = preloadedPkg !== undefined ? preloadedPkg : readPackageJson(dir);
   const allDepsArray = getAllPackageNames(pkg);
@@ -463,7 +470,10 @@ function detectTechnologiesInDir(
     if (!found && tech.detect.fileExtensions) {
       const key = tech.detect.fileExtensions.join("\0");
       if (!fileExtensionCache.has(key)) {
-        fileExtensionCache.set(key, hasFileWithExtension(dir, tech.detect.fileExtensions));
+        fileExtensionCache.set(
+          key,
+          hasFileWithExtension(dir, tech.detect.fileExtensions, 4, excluded),
+        );
       }
       found = fileExtensionCache.get(key)!;
     }
@@ -498,8 +508,7 @@ function detectTechnologiesInDir(
   }
 
   const isFrontendByPackages = allDepsArray.some((p) => FRONTEND_PACKAGES.has(p));
-  const isFrontendByFiles =
-    isFrontendByPackages || skipFrontendFiles ? false : hasWebFrontendFiles(dir);
+  const isFrontendByFiles = isFrontendByPackages ? false : hasWebFrontendFiles(dir, 3, excluded);
 
   return { detected, isFrontendByPackages, isFrontendByFiles };
 }
@@ -510,32 +519,38 @@ export interface DetectResult {
   combos: ComboSkill[];
 }
 
+export function workspaceDirs(projectDir: string) {
+  const root = realpathSync(projectDir);
+  return [...new Set(resolveWorkspaces(projectDir))].filter((dir) => {
+    const rel = relative(root, realpathSync(dir));
+    return rel && !isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep);
+  });
+}
+
+export function detectProjects(projectDir: string) {
+  const dirs = [projectDir, ...workspaceDirs(projectDir)];
+  return dirs.map((dir) => {
+    const pkg = readPackageJson(dir);
+    const result = detectTechnologiesInDir(dir, { pkg, excluded: new Set(dirs.slice(1)) });
+    const detected = result.detected;
+    const combos = detectCombos(detected.map((t) => t.id));
+    return {
+      dir,
+      pkg,
+      detected,
+      combos,
+      isFrontend: result.isFrontendByPackages || result.isFrontendByFiles,
+    };
+  });
+}
+
 export function detectTechnologies(projectDir: string): DetectResult {
-  const pkg = readPackageJson(projectDir);
-  const root = detectTechnologiesInDir(projectDir, { pkg });
-  const seenIds = new Map<string, Technology>(root.detected.map((t) => [t.id, t]));
-  let isFrontend = root.isFrontendByPackages || root.isFrontendByFiles;
-
-  const workspaceDirs = resolveWorkspaces(projectDir, { pkg });
-  for (const wsDir of workspaceDirs) {
-    const ws = detectTechnologiesInDir(wsDir, { skipFrontendFiles: isFrontend });
-
-    for (const tech of ws.detected) {
-      if (!seenIds.has(tech.id)) {
-        seenIds.set(tech.id, tech);
-      }
-    }
-
-    if (ws.isFrontendByPackages || ws.isFrontendByFiles) {
-      isFrontend = true;
-    }
-  }
-
-  const detected = [...seenIds.values()];
-  const detectedIds = detected.map((t) => t.id);
-  const combos = detectCombos(detectedIds);
-
-  return { detected, isFrontend, combos };
+  const projects = detectProjects(projectDir);
+  return {
+    detected: [...new Set(projects.flatMap((p) => p.detected))],
+    isFrontend: projects.some((p) => p.isFrontend),
+    combos: [...new Set(projects.flatMap((p) => p.combos))],
+  };
 }
 
 export function detectCombos(detectedIds: string[]): ComboSkill[] {

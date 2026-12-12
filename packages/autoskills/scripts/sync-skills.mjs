@@ -537,7 +537,12 @@ function writeSkillToRegistry(manifest, skill) {
     sha256: skill.shaMap,
     bundleHash: skill.bundleHash,
     review: {
-      status: skill.review.warnings.length > 0 ? "flagged" : "approved",
+      status:
+        skill.review.model === "none"
+          ? "pending"
+          : skill.review.warnings.length > 0
+            ? "flagged"
+            : "approved",
       flags: skill.review.warnings,
       summary: skill.review.summary,
       model: skill.review.model,
@@ -605,7 +610,10 @@ async function reviewAndStore(skill, files, manifest, report) {
 
   if (!FLAGS.dryRun) writeSkillToRegistry(manifest, { ...skill, review });
   const written = FLAGS.dryRun ? "would write" : `${skill.relFiles.length} file(s)`;
-  if (review.securityStatus === "warning") {
+  if (review.securityStatus === "pending") {
+    report.totals.pending++;
+    log(yellow("   ? " + skill.full + " — review pending, " + written));
+  } else if (review.securityStatus === "warning") {
     report.totals.warned++;
     report.warned.push({ skill: skill.full, warnings: review.warnings, summary: review.summary });
     log(
@@ -684,6 +692,7 @@ async function main() {
       repos: byRepo.size,
       skills: 0,
       approved: 0,
+      pending: 0,
       noted: 0,
       warned: 0,
       rejected: 0,
@@ -819,7 +828,7 @@ async function main() {
       );
 
       const prev = manifest.skills[skillName];
-      if (prev && prev.bundleHash === bundleHash) {
+      if (prev && prev.review?.status !== "pending" && prev.bundleHash === bundleHash) {
         log(dim(`   · ${skillName} — unchanged`));
         report.totals.unchanged++;
         continue;
@@ -849,6 +858,7 @@ async function main() {
   log(bold("Summary"));
   log(
     `   ${green(`${report.totals.approved} approved`)}` +
+      `  ${yellow(`${report.totals.pending} pending`)}` +
       `  ${cyan(`${report.totals.noted} with notes`)}` +
       `  ${yellow(`${report.totals.warned} with warnings`)}` +
       `  ${red(`${report.totals.rejected} blocked`)}` +

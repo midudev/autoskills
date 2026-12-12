@@ -1,6 +1,8 @@
+import { renderMap, selectStage } from "./map.js";
 const state = {
   snapshot: null,
-  view: "installed",
+  view: "suggested",
+  stage: "detect",
   query: "",
   scope: "all",
   kind: "all",
@@ -69,9 +71,15 @@ function renderMarkdown(source) {
 
 function visibleItems() {
   if (!state.snapshot) return [];
-  if (state.view === "suggested") {
+  if (state.view !== "installed") {
     const q = state.query.trim().toLowerCase();
-    return state.snapshot.recommended.filter((item) => {
+    const items =
+      state.view === "catalog"
+        ? state.snapshot.catalog
+        : state.view === "updates"
+          ? state.snapshot.skills.filter((s) => s.status === "update")
+          : state.snapshot.recommended;
+    return items.filter((item) => {
       if (!q) return true;
       return [item.name, item.skill, item.sources.join(" ")].join(" ").toLowerCase().includes(q);
     });
@@ -106,25 +114,38 @@ function renderDrawerOptions() {
 }
 
 function cardHtml(item, index) {
-  if (state.view === "suggested") {
+  if (state.view !== "installed") {
+    const action = { available: "Install", update: "Update", missing: "Repair" }[item.status];
+    const review = item.security.status;
+    const evidence = [...item.reasons, ...item.workspaces.filter((w) => w !== ".")].join(" · ");
     return `
-      <article class="card" data-index="${index}" data-id="${escapeHtml(item.skill)}" tabindex="0">
-        <div class="card-top">
-          <span>${escapeHtml(item.sources[0] || "stack")}</span>
-          <span>${item.installed ? "already in" : "new"}</span>
-        </div>
-        <h3>${escapeHtml(item.name)}</h3>
-        <p class="desc">${escapeHtml(item.skill)}</p>
-        <div class="stamps">
-          ${item.installed ? `<span class="stamp">installed</span>` : `<span class="stamp project">suggested</span>`}
-          ${item.security?.status === "warning" ? `<span class="stamp warn">security</span>` : ""}
-          ${item.security?.status === "info" ? `<span class="stamp">security note</span>` : ""}
-        </div>
-        ${item.installed ? "" : `<button type="button" class="btn primary" data-install="${escapeHtml(item.skill)}">Install</button>`}
-      </article>
-    `;
+    <article class="card" data-index="${index}" tabindex="0">
+      <div class="card-top"><span>${escapeHtml(item.tier)}</span><span>${item.status}</span></div>
+      <h3>${escapeHtml(item.name)}</h3>
+      <p class="desc">${escapeHtml(evidence || item.source)}</p>
+      <div class="stamps">
+        <span class="stamp ${review === "ok" ? "project" : "warn"}">Review ${review}</span>
+        ${item.scripts.length ? `<span class="stamp">${item.scripts.length} scripts</span>` : ""}
+        ${item.agents.map((agent) => `<span class="stamp">${escapeHtml(agent)}</span>`).join("")}
+      </div>
+      <details><summary>Source &amp; review</summary>
+        <p>${escapeHtml(item.source)} @ ${escapeHtml(item.commit.slice(0, 10))}</p>
+        <p>${escapeHtml([item.security.summary, ...item.security.findings].join(" "))}</p>
+        ${item.allowedTools ? `<p>Local tools · ${escapeHtml(item.allowedTools)}</p>` : ""}
+        ${item.networkHints.length ? `<p>Possible external commands · ${escapeHtml(item.networkHints.join(", "))}</p>` : ""}
+        ${item.scripts.map((file) => `<div>${escapeHtml(file)}</div>`).join("")}
+        ${item.localHash ? `<p>Local bundle · ${item.managed && item.lockedHash === item.localHash ? "matches lock" : "unverified"}</p>` : ""}
+      </details>
+      <div class="actions">
+        ${action ? `<button class="btn primary" data-install="${escapeHtml(item.skill)}">${action}</button>` : ""}
+        ${item.status === "update" ? `<button class="btn" data-diff="${escapeHtml(item.name)}">View diff</button>` : ""}
+      </div>
+    </article>`;
   }
-
+  const record =
+    item.scope === "project"
+      ? state.snapshot.catalog.find((c) => c.name === projectLabel(item.path))
+      : null;
   return `
     <article class="card${state.marked.has(item.id) ? " is-marked" : ""}" data-index="${index}" data-id="${escapeHtml(item.id)}" tabindex="0">
       <div class="card-top">
@@ -136,11 +157,20 @@ function cardHtml(item, index) {
       <div class="stamps">
         <span class="stamp ${item.scope}">${item.scope}</span>
         <span class="stamp">${escapeHtml(item.agent)}</span>
-        ${item.managed ? `<span class="stamp">autoskills</span>` : ""}
+        ${record ? `<span class="stamp project">${record.status}</span><span class="stamp">Registry · ${record.security.status}</span>` : ""}
         ${item.broken ? `<span class="stamp warn">broken link</span>` : ""}
       </div>
     </article>
   `;
+}
+
+function recommendedNew() {
+  return visibleItems().filter(
+    (s) =>
+      s.status === "available" &&
+      s.tier === "recommended" &&
+      ["ok", "info"].includes(s.security.status),
+  );
 }
 
 function renderGrid() {
@@ -151,10 +181,15 @@ function renderGrid() {
   const cards = [...els.grid.querySelectorAll(".card")];
   cards.forEach((card, index) => card.classList.toggle("is-active", index === state.cursor));
   els.installedCount.textContent = String(state.snapshot?.installed.length || 0);
-  const newCount = (state.snapshot?.recommended || []).filter((item) => !item.installed).length;
+  document.querySelector("#catalog-count").textContent = state.snapshot?.catalog.length || 0;
+  document.querySelector("#updates-count").textContent = state.snapshot?.counts.updates || 0;
+  const newCount = recommendedNew().length;
   els.suggestedCount.textContent = String(state.snapshot?.recommended.length || 0);
   els.installNew.disabled = newCount === 0;
-  els.installNew.textContent = newCount > 0 ? `Install ${newCount} new` : "Install new suggestions";
+  els.installNew.textContent =
+    newCount > 0
+      ? `Install ${newCount} reviewed recommendation${newCount === 1 ? "" : "s"}`
+      : "No new reviewed recommendations";
 }
 
 function setView(view) {
@@ -178,9 +213,11 @@ async function loadSnapshot() {
   els.projectName.textContent = projectLabel(state.snapshot.projectDir);
   els.projectPath.textContent = state.snapshot.projectDir;
   renderDrawerOptions();
-  renderGrid();
+  renderMap(state.snapshot);
+  selectStage(state.snapshot, state.stage);
+  setView(state.view);
   setStatus(
-    `${state.snapshot.installed.length} installed · ${state.snapshot.recommended.length} suggested for this stack`,
+    `${state.snapshot.context.entries.length} project skills · ${state.snapshot.recommended.length} suggested for this stack`,
   );
 }
 
@@ -258,7 +295,7 @@ async function confirmDelete() {
   const failed = result.errors?.length || 0;
   setStatus(
     failed
-      ? `Removed ${result.removed.length}, ${failed} failed`
+      ? `Removed ${result.removed.length}, ${failed} failed · ${result.errors[0]?.error}`
       : `Removed ${result.removed.length} skill${result.removed.length === 1 ? "" : "s"}`,
   );
 }
@@ -266,6 +303,18 @@ async function confirmDelete() {
 async function installSkills(skills) {
   if (!skills.length) return;
   setStatus(`Installing ${skills.length} skill${skills.length === 1 ? "" : "s"}…`);
+  const notices = state.snapshot.catalog.filter(
+    (c) => skills.includes(c.skill) && ["warning", "pending"].includes(c.security.status),
+  );
+  if (
+    notices.length &&
+    !window.confirm(
+      notices
+        .map((c) => c.name + " · " + [c.security.summary, ...c.security.findings].join(" "))
+        .join("\n") + "\nContinue?",
+    )
+  )
+    return setStatus("Cancelled");
   const res = await fetch("/api/install", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -279,7 +328,7 @@ async function installSkills(skills) {
   await loadSnapshot();
   setStatus(
     result.failed
-      ? `Installed ${result.installed}, ${result.failed} failed`
+      ? `Installed ${result.installed}, ${result.failed} failed · ${result.errors[0]?.stderr}`
       : `Installed ${result.installed} skill${result.installed === 1 ? "" : "s"}`,
   );
 }
@@ -291,7 +340,45 @@ function currentId() {
   return state.view === "suggested" ? item.skill : item.id;
 }
 
+async function showDiff(name) {
+  const dialog = document.querySelector(".diff-dialog");
+  document.querySelector("#diff-title").textContent = name;
+  const body = document.querySelector("#diff-body");
+  body.textContent = "Comparing verified bundles…";
+  dialog.showModal();
+  try {
+    const response = await fetch("/api/changes", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    const files = await response.json();
+    if (!response.ok) throw new Error(files.error);
+    body.innerHTML = files
+      .map(
+        (f) =>
+          `<h3>${escapeHtml(f.file)} · ${f.change}</h3><pre>${(f.lines || []).map((line) => `<span class="${line.startsWith("+") ? "plus" : "minus"}">${escapeHtml(line)}</span>`).join("\n")}</pre>${f.truncated ? "Preview limited" : ""}`,
+      )
+      .join("");
+  } catch (err) {
+    body.textContent = err.message;
+  }
+}
+
 function bind() {
+  const map = document.querySelector("#map");
+  function activate(event) {
+    const step = event.target.closest("[data-step]")?.dataset.step;
+    if (!step) return;
+    event.preventDefault();
+    state.stage = step;
+    selectStage(state.snapshot, step);
+  }
+  map.addEventListener("click", activate);
+  map.addEventListener("keydown", (event) => {
+    if (["Enter", " "].includes(event.key)) activate(event);
+  });
+
   document.querySelectorAll(".tab").forEach((tab) => {
     tab.addEventListener("click", () => setView(tab.dataset.view));
   });
@@ -329,6 +416,9 @@ function bind() {
   });
 
   els.grid.addEventListener("click", (event) => {
+    const diff = event.target.closest("[data-diff]");
+    if (diff) return showDiff(diff.dataset.diff);
+    if (event.target.closest("details")) return;
     const install = event.target.closest("[data-install]");
     if (install) {
       event.preventDefault();
@@ -343,9 +433,7 @@ function bind() {
   });
 
   els.installNew.addEventListener("click", () => {
-    const skills = (state.snapshot?.recommended || [])
-      .filter((item) => !item.installed)
-      .map((item) => item.skill);
+    const skills = recommendedNew().map((item) => item.skill);
     installSkills(skills);
   });
 
@@ -378,6 +466,7 @@ function bind() {
   });
 
   document.addEventListener("keydown", (event) => {
+    if (document.querySelector(".diff-dialog").open || event.defaultPrevented) return;
     const typing =
       event.target === els.search ||
       event.target.tagName === "INPUT" ||
@@ -388,6 +477,7 @@ function bind() {
       else if (typing) els.search.blur();
       return;
     }
+    if (!els.sheet.hidden || !els.confirm.hidden || event.target.closest("button,summary")) return;
     if (event.key === "/" && !typing) {
       event.preventDefault();
       els.search.focus();
@@ -396,6 +486,8 @@ function bind() {
     if (typing) return;
     if (event.key === "1") setView("installed");
     if (event.key === "2") setView("suggested");
+    if (event.key === "3") setView("updates");
+    if (event.key === "4") setView("catalog");
     if (event.key === "j") {
       state.cursor = Math.min(visibleItems().length - 1, state.cursor + 1);
       renderGrid();

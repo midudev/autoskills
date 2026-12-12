@@ -1,0 +1,317 @@
+---
+import ProjectDemo from "./ProjectDemo.astro";
+import { ranking, installed, workspaces } from "../sample-project.js";
+import { skills } from "../../packages/autoskills/skills-registry/index.json";
+
+const banner = [
+  "┌─┐┬ ┬┌┬┐┌─┐┌─┐┬┌─┬┬  ┬  ┌─┐",
+  "├─┤│ │ │ │ │└─┐├┴┐││  │  └─┐",
+  "┴ ┴└─┘ ┴ └─┘└─┘┴ ┴┴┴─┘┴─┘└─┘",
+].join("\n");
+const current = new Set(installed.map(item => item.name));
+function skillStatus(name: string) {
+  if (current.has(name)) return "current";
+  const skill = skills[name as keyof typeof skills];
+  return skill?.review.status === "pending" ? "review pending" : "available";
+}
+let delay = 0;
+const line = () => ({ "--delay": `${delay++ * 85 + 650}ms` });
+---
+<aside aria-label="Manager preview with a sample project">
+  <div class="terminal">
+    <div class="bar">
+      <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div class="views" role="group" aria-label="Demo view">
+        <button aria-pressed="true" aria-controls="output">Terminal</button>
+        <button aria-pressed="false" aria-controls="dashboard">Project map</button>
+      </div>
+      <button id="replay" aria-label="Replay terminal demo" title="Replay demo">↻</button>
+    </div>
+    <div class="scroll">
+      <div id="output">
+        <div class="prompt">$ <code>autoskills --dry-run</code></div>
+        <pre class="ascii-reveal" aria-hidden="true">{banner}</pre>
+        <p style={line()}>Manage AI skills for your project</p>
+        <h3 style={line()}>Detected workspaces</h3>
+        {workspaces.map(([path, stack]) => (
+          <p class="row workspace" style={line()}><span class="green">✔</span><span>{path}</span><span>{stack}</span></p>
+        ))}
+        {ranking.map(([tier, ...items]) => (
+          <div>
+            <h3 style={line()}>{tier} <span>({items.length})</span></h3>
+            {items.map(name => (
+              <p class="row" style={line()}>
+                <span class:list={{green: current.has(name)}}>{current.has(name) ? '✔' : '+'}</span>
+                <span class="skill">{name}</span>
+                <span>{skillStatus(name)}</span>
+              </p>
+            ))}
+          </div>
+        ))}
+        <p class="green summary" style={line()}>✔ Dry run complete. Nothing was installed.</p>
+        <p class="next" style={line()}>$ <span aria-hidden="true">▋</span></p>
+      </div>
+      <div id="dashboard" hidden>
+        <ProjectDemo />
+        <p class="hint">Select a tower to inspect the sample project.</p>
+      </div>
+    </div>
+  </div>
+</aside>
+<script>
+  const output = document.getElementById("output")!;
+  const replay = document.getElementById("replay")!;
+  const buttons = document.querySelectorAll<HTMLButtonElement>(".views button");
+  for (const button of buttons) {
+    button.addEventListener("click", () => {
+      for (const other of buttons) {
+        other.setAttribute("aria-pressed", String(button === other));
+        document.getElementById(other.getAttribute("aria-controls")!)!.hidden = button !== other;
+      }
+      replay.hidden = output.hidden;
+      output.parentElement!.scrollTop = 0;
+    });
+  }
+  replay.addEventListener("click", () => {
+    output.parentElement!.scrollTop = 0;
+    output.hidden = true;
+    // Flush the hidden state so the CSS sequence restarts.
+    void output.offsetHeight;
+    output.hidden = false;
+  });
+</script>
+<style>
+  aside {
+    margin-top: 20px;
+    font-size: 12px;
+  }
+  .terminal {
+    display: flex;
+    flex-direction: column;
+    background: #09090b;
+    border: 1px solid var(--rule);
+  }
+  .bar,
+  .views,
+  .dots {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .bar {
+    padding: 0 14px;
+    border-bottom: 1px solid var(--rule);
+    min-height: 40px;
+  }
+  .dots {
+    gap: 6px;
+    margin-right: 6px;
+  }
+  i {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #303034;
+  }
+  .bar button {
+    font-size: 12px;
+    padding-block: 8px;
+  }
+  .bar button:hover,
+  .bar button[aria-pressed="true"] {
+    color: #f4f4f5;
+  }
+  .bar button[aria-pressed="true"] {
+    box-shadow: 0 1px var(--cyan);
+  }
+  #replay {
+    margin-left: auto;
+    font-size: 18px;
+    line-height: 20px;
+    padding: 6px;
+  }
+  .scroll {
+    overflow: auto;
+  }
+  #output {
+    padding: 20px;
+    line-height: 1.7;
+    overflow-wrap: anywhere;
+  }
+  .prompt {
+    display: flex;
+    gap: 1ch;
+    color: #a1a1aa;
+  }
+  code {
+    overflow: hidden;
+    white-space: nowrap;
+    animation: type 0.62s steps(20) both;
+  }
+  pre {
+    margin: 20px 0 6px;
+    width: fit-content;
+    line-height: 1;
+    --reveal-duration: 0.75s;
+    --reveal-delay: 0.55s;
+  }
+  h3 {
+    margin: 20px 0 7px;
+    color: #f4f4f5;
+  }
+  h3::before {
+    content: "▸ ";
+    color: var(--cyan);
+  }
+  h3 span {
+    color: var(--muted);
+  }
+  .row {
+    display: grid;
+    grid-template-columns: 1ch minmax(0, 1fr) auto;
+    gap: 1ch;
+    padding-left: 2ch;
+  }
+  .row span:last-child {
+    text-align: right;
+  }
+  .skill {
+    color: #67e8f9;
+  }
+  .green {
+    color: #34d399;
+  }
+  .summary {
+    margin-top: 24px;
+  }
+  .next {
+    margin-top: 14px;
+  }
+  .next span {
+    animation: blink 1.2s steps(2) 3s 2;
+  }
+  p,
+  h3 {
+    animation: print 0.16s ease-out var(--delay) backwards;
+  }
+  .hint {
+    padding: 16px;
+    text-align: center;
+    animation: none;
+  }
+  @keyframes type {
+    from {
+      width: 0;
+    }
+    to {
+      width: 20ch;
+    }
+  }
+  @keyframes print {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes blink {
+    50% {
+      opacity: 0;
+    }
+  }
+  @media (min-width: 1024px) {
+    aside {
+      position: fixed;
+      inset: 0 0 0 50%;
+      padding: clamp(32px, 3.35vw, 48px);
+      border-left: 1px solid #27272a80;
+      margin: 0;
+    }
+    .terminal {
+      height: 100%;
+      border-radius: 8px;
+      overflow: hidden;
+      box-shadow: 0 25px 50px #0003;
+    }
+  }
+  @media (min-width: 1200px) and (min-height: 820px) {
+    #output {
+      font-size: 13px;
+    }
+  }
+  @media (min-width: 1024px) and (max-height: 745px) {
+    aside {
+      padding-block: 20px;
+    }
+    #output {
+      line-height: 1.6;
+      padding-block: 14px;
+    }
+    h3 {
+      margin-top: 14px;
+    }
+  }
+  @media (max-width: 560px) {
+    #output {
+      padding: 14px;
+      font-size: 12px;
+    }
+    .bar,
+    .views {
+      gap: 12px;
+    }
+    .bar {
+      padding: 0 10px;
+    }
+    .dots {
+      gap: 4px;
+      margin-right: 0;
+    }
+    i {
+      width: 7px;
+      height: 7px;
+    }
+    .row {
+      padding-left: 0;
+      gap: 4px;
+      grid-template-columns: 1ch minmax(0, 1fr) auto;
+    }
+    .row span:last-child {
+      font-size: 11px;
+    }
+    .row.workspace {
+      grid-template-columns: 1ch auto minmax(0, 1fr);
+    }
+    h3 {
+      margin-top: 14px;
+    }
+    pre {
+      margin-top: 14px;
+    }
+  }
+  @media (max-width: 365px) {
+    #output {
+      padding: 12px;
+      font-size: 11.5px;
+    }
+    .row.workspace {
+      margin-bottom: 4px;
+    }
+    .row.workspace span:last-child {
+      text-wrap: balance;
+      max-width: 22ch;
+      justify-self: end;
+    }
+    .row:not(.workspace) {
+      grid-template-columns: 1ch 1fr;
+      row-gap: 0;
+    }
+    .row:not(.workspace) span:last-child {
+      grid-column: 2;
+      text-align: left;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #replay {
+      display: none;
+    }
+  }
+</style>

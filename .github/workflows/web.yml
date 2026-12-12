@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths:
       - "src/**"
+      - "packages/autoskills/package.json"
+      - "packages/autoskills/skills-map.ts"
+      - "packages/autoskills/skills-registry/index.json"
+      - "packages/autoskills/studio/map.js"
       - "public/**"
       - "astro.config.mjs"
       - "package.json"
@@ -12,6 +16,10 @@ on:
     branches: [main]
     paths:
       - "src/**"
+      - "packages/autoskills/package.json"
+      - "packages/autoskills/skills-map.ts"
+      - "packages/autoskills/skills-registry/index.json"
+      - "packages/autoskills/studio/map.js"
       - "public/**"
       - "astro.config.mjs"
       - "package.json"

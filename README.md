@@ -1,72 +1,128 @@
 <div align="center">
 
 <a href="https://autoskills.sh">
-<img src="https://autoskills.sh/og.jpg" alt="autoskills" />
+  <img src="./public/og.jpg" width="100%" alt="AutoSkills — Agent skills for your stack" />
 </a>
 
-# autoskills
+# AutoSkills
 
-**One command. Your entire AI skill stack. Installed.**
-
-[autoskills.sh](https://autoskills.sh)
+[Website](https://autoskills.sh) · [Command guide](https://autoskills.sh/#commands) · [Skills registry](https://autoskills.sh/#registry) · [CLI reference](./packages/autoskills/README.md)
 
 </div>
 
-Scans your project, detects your tech stack, and installs curated AI agent skills automatically.
+AutoSkills helps you choose and maintain AI agent skills for a project. It checks which tools you actually use, explains each recommendation and lets you review changes before installing. Your team can reproduce the same skills from a lockfile.
 
-```bash
-npx autoskills
+## Try it in a project
+
+Run this from the root of your project to preview what the published CLI would install.
+
+```sh
+npx autoskills --dry-run
 ```
 
-## How it works
+Remove `--dry-run` to choose skills interactively.
 
-1. Run `npx autoskills` in your project root
-2. Your `package.json`, Gradle files, and config files are scanned to detect technologies
-3. The best matching AI agent skills are selected from the audited autoskills registry
-4. Only the selected skill files are downloaded from the registry and verified before writing them locally
+> **Manager preview** — The new commands below are in this checkout. The npm release 0.4.1 has the earlier installer and local browser. To try the manager now, use Node.js 24 or newer and run these two lines from the AutoSkills repository root in Bash or Zsh.
 
-That's it. No config needed.
-
-## Security model
-
-`autoskills` does not install directly from random upstream repositories at runtime.
-
-Skills are synced by maintainers into the repository-local autoskills registry, reviewed by AI for prompt-injection and supply-chain attacks (a fast model triages every change and a stronger one decides on anything suspicious), and recorded with SHA-256 hashes in a manifest. Skills that are safe but worth a heads-up are shown with a security warning before you install them. When you run `autoskills`, the CLI downloads only the skills your project needs from that curated registry, verifies every file against the manifest, and writes a `skills-lock.json` entry with the installed source and bundle hash.
-
-This keeps the package small while avoiding live downloads from third-party skill sources during installation.
-
-## Options
-
-```
--y, --yes       Skip confirmation prompt
---dry-run       Show what would be installed without installing
---clear-cache   Clear the downloaded skills cache
--a, --agent     Install for specific IDEs only (e.g. cursor claude-code)
--v, --verbose   Show install trace and error details
--h, --help      Show help message
+```sh
+export AUTOSKILLS_CLI="$PWD/packages/autoskills/main.ts"
+autoskills() { node "$AUTOSKILLS_CLI" "$@"; }
 ```
 
-Run `npx autoskills ui` to browse the skills installed in your project in a local web desk.
+Switch to your project in the same terminal. Run `autoskills` for the interactive menu or `autoskills ui` for the local dashboard. The shell function only lasts for this session.
 
-## Supported Technologies
+## Update the CLI
 
-Built to work across modern frontend, backend, mobile, cloud, and media stacks.
+In an interactive terminal, AutoSkills checks npm for a newer stable release at least 24 hours old. Press Enter to stay on your current version. If you accept, a global npm installation updates in place and restarts the command. With `npx` or a local checkout, the command runs once in a temporary installation. Project dependencies stay untouched.
 
-- **Frameworks & UI:** React, Next.js, Vue, Nuxt, Svelte, Angular, Astro, Tailwind CSS, shadcn/ui, GSAP, Three.js
-- **Languages & Runtimes:** TypeScript, Node.js, Go, Bun, Dart
-- **Backend & APIs:** Express, Hono, NestJS, Spring Boot
-- **Mobile & Desktop:** Expo, React Native, Flutter, SwiftUI, Android, Kotlin Multiplatform, Tauri, Electron
-- **Data & Storage:** Supabase, Neon, Prisma, Drizzle ORM, Zod, React Hook Form
-- **Auth & Billing:** Better Auth, Clerk, Stripe
-- **Testing:** Vitest, Playwright
-- **Cloud & Infrastructure:** Vercel, Vercel AI SDK, Cloudflare, Durable Objects, Cloudflare Agents, Cloudflare AI, AWS, Azure, Terraform
-- **Tooling:** Turborepo, Vite, oxlint
-- **Media & AI:** Remotion, ElevenLabs
+Use `autoskills --version` to see the running version, `--no-update-check` to skip a check or `AUTOSKILLS_NO_UPDATE_CHECK=1` to opt out. The `autoskills update` command updates project skills.
 
-## Requirements
+## What should I install?
 
-Node.js >= 24
+Suppose your monorepo has a Next.js store in `apps/store` and an Astro documentation site in `apps/docs`. AutoSkills looks at each workspace separately. It checks dependencies, versions, configuration files, scripts and a sample of imports. A dependency in one app cannot complete a technology combination in another.
+
+```sh
+autoskills --dry-run
+autoskills --workspace apps/store --for testing --dry-run
+autoskills --workspace apps/docs --minimal --dry-run
+```
+
+In this example, the testing preview suggests Playwright for the store. The minimal preview picks the Astro guide for the documentation site. Omit `--workspace` to combine suggestions and manage skills at the project root.
+
+- **Recommended** skills start selected. Each match includes the evidence and workspace that triggered it.
+- **Optional** skills cover extra tooling, patterns and related topics.
+- **Specialized** skills cover specific work such as migrations. Use `--for` with `testing`, `performance`, `accessibility`, `security` or `migration` to focus on one task.
+
+The [registry](https://autoskills.sh/#registry) lists 207 skills. Search by technology, skill name or author and filter by review status. The [detection map](./packages/autoskills/skills-map.ts) covers 94 technologies and 24 combinations.
+
+## Manage installed skills
+
+| Task                                                       | Command                            |
+| ---------------------------------------------------------- | ---------------------------------- |
+| Open the local project map and browse the catalog          | `autoskills ui`                    |
+| Find a skill by name, author or technology                 | `autoskills search react`          |
+| Choose specific skills                                     | `autoskills add accessibility seo` |
+| Target specific agents                                     | `autoskills -a cursor claude-code` |
+| Find missing skills, local edits, updates and broken links | `autoskills doctor`                |
+| Inspect hashes, reviews, scripts and declared tools        | `autoskills audit`                 |
+| Estimate the context used by project skills                | `autoskills context`               |
+| List changed files across managed skills                   | `autoskills update --dry-run`      |
+| Inspect a line-by-line preview                             | `autoskills update astro --diff`   |
+| Update one managed skill                                   | `autoskills update astro`          |
+| Recover its previous cached version                        | `autoskills restore astro`         |
+| Remove a skill and its managed links                       | `autoskills remove astro`          |
+
+### Read the project map
+
+Select a tower in the dashboard to inspect a different part of your project.
+
+- **Detection** shows the stack in each workspace.
+- **Ranking** explains which skills are recommended, optional or specialized.
+- **Integrity** highlights broken links, local changes and pending reviews.
+- **Context** estimates description tokens separately from full `SKILL.md` files, counts shared links once and points out possible overlaps.
+
+### Review before applying
+
+Maintainers sync upstream skills into the AutoSkills registry. When enabled, an AI reviewer screens changes and a second model examines flagged cases. The CLI downloads selected bundles from the registry.
+
+AutoSkills verifies downloaded files with SHA-256, stores shared copies under `.agents/skills` and records managed versions in `skills-lock.json`. Updates protect local edits and skills from other sources. A diff may download files to the cache. Restoring a previous version requires its verified local copy.
+
+A hash confirms file identity. Review the instructions and scripts yourself, especially for flagged skills. Expand the review notes in the web registry to see why a skill was flagged. A pending review means the registry review was skipped or is unavailable. The audit checks for common external commands and declared tools without executing them.
+
+## Reproduce a team setup
+
+Commit `skills-lock.json` and pin the same AutoSkills version in development and CI. With the manager available on your path, run these steps in the directory that owns the lockfile.
+
+```sh
+autoskills install --frozen-lockfile
+autoskills check --json
+```
+
+The first command reproduces the locked bundles without rewriting the lock. The second reports drift and exits with code 1 if it finds missing recommendations, updates or integrity problems. Use `check --minimal` if your team only requires essential skills. A frozen install can succeed while the check reports a newly recommended skill.
+
+Outside an interactive terminal, changes default to a preview. An explicit frozen install writes files. Use `--yes` for unattended changes only after inspecting the plan, since recommended skills can have pending reviews.
+
+## Development
+
+Use Node.js 24+ and pnpm. The website and CLI have separate lockfiles.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+To regenerate `public/og.jpg`, run `pnpm og` with the `agent-browser` CLI and its browser installed. Normal builds use the checked-in image.
+
+To build and test the CLI, run the following from the repository root.
+
+```sh
+cd packages/autoskills
+pnpm install --frozen-lockfile
+pnpm run build
+pnpm run validate:registry
+pnpm test
+```
 
 ## License
 
-[CC BY-NC 4.0](./LICENSE) — [midudev](https://midu.dev)
+[CC BY-NC 4.0](./LICENSE) · Created by [@midudev](https://midu.dev)

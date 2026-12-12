@@ -442,8 +442,8 @@ export const SKILLS_MAP: Technology[] = [
     id: "cloudflare",
     name: "Cloudflare",
     detect: {
-      packages: ["wrangler", "@cloudflare/workers-types", "@astrojs/cloudflare"],
-      configFiles: ["wrangler.toml", "wrangler.json", "wrangler.jsonc"],
+      packages: ["cf", "wrangler", "@cloudflare/workers-types", "@astrojs/cloudflare"],
+      configFiles: ["cloudflare.config.ts", "wrangler.toml", "wrangler.json", "wrangler.jsonc"],
     },
     skills: [
       "cloudflare/skills/cloudflare",
@@ -458,8 +458,8 @@ export const SKILLS_MAP: Technology[] = [
     name: "Durable Objects",
     detect: {
       configFileContent: {
-        files: ["wrangler.json", "wrangler.jsonc", "wrangler.toml"],
-        patterns: ["durable_objects"],
+        files: ["cloudflare.config.ts", "wrangler.json", "wrangler.jsonc", "wrangler.toml"],
+        patterns: ["durable_objects", "durableObjects"],
       },
     },
     skills: ["cloudflare/skills/durable-objects"],
@@ -1188,8 +1188,8 @@ export const COMBO_SKILLS_MAP: ComboSkill[] = [
   },
   {
     id: "cloudflare-vite",
-    name: "Cloudflare + Vite",
-    requires: ["cloudflare", "vite"],
+    name: "Cloudflare + Vite + Next.js",
+    requires: ["cloudflare", "vite", "nextjs"],
     skills: ["cloudflare/vinext/migrate-to-vinext"],
   },
   {

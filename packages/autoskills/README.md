@@ -1,69 +1,98 @@
-# autoskills
+# AutoSkills
 
-Auto-detect and install the best AI agent skills for your project. One command, zero config.
+Manage AI agent skills for your project from the terminal or a local dashboard. AutoSkills looks at your stack, explains recommendations and tracks installed versions so you can review updates and reproduce them across a team.
 
-```bash
-npx autoskills
-```
+[Website](https://autoskills.sh) · [Search the registry](https://autoskills.sh/#registry) · [Source](https://github.com/midudev/autoskills)
 
-`autoskills` scans your project, detects the technologies you use, and installs curated [AI agent skills](https://skills.sh) that make Cursor, Claude Code, and other AI coding assistants actually understand your stack.
+> The examples describe the new manager. If npm still offers the 0.4.1 installer, follow the [source setup](https://github.com/midudev/autoskills#try-it-in-a-project) and replace `npx autoskills` with `autoskills` below.
 
-## Quick Start
+## Start here
 
-Run it in your project root:
+Use Node.js 24 or newer. From your project root, preview the matches and then open the interactive menu.
 
-```bash
-npx autoskills
-```
-
-That's it. It will:
-
-1. **Scan** your `package.json`, config files, and project structure
-2. **Detect** every technology in your stack
-3. **Show** an interactive selector with the best skills for your project
-4. **Install** them in parallel with live progress
-5. **Generate `CLAUDE.md` automatically** when Claude Code is one of the target agents
-
-### Skip the prompt
-
-```bash
-npx autoskills -y
-```
-
-### Preview without installing
-
-```bash
+```sh
 npx autoskills --dry-run
+npx autoskills
 ```
 
-### Browse installed skills
+The menu lets you review changes, apply recommendations, explore the catalog, run diagnostics or open the dashboard. In the review list, press `n` to select new skills, `u` for updates or `r` to restore the default selection.
 
-```bash
+## CLI updates
+
+Run `npx autoskills --version` to print the CLI version. On interactive runs, AutoSkills checks npm for a newer stable release at least 24 hours old. Successful checks are cached for a day per installed version. An offline or unreachable registry does not block the command.
+
+- Press Enter to keep using your current version. The CLI only updates after an explicit yes.
+- With a global npm install, accepting updates the installed CLI and restarts your command with the same arguments.
+- With `npx`, a checkout or another installation, accepting runs that version once in a temporary directory using npm. Your project dependencies and other package managers' installations are unchanged.
+- Pass `--no-update-check` once or set `AUTOSKILLS_NO_UPDATE_CHECK=1` to disable checks. CI, piped commands, `check`, `--json`, `--yes`, `--dry-run`, `--diff` and frozen installs skip this prompt.
+
+Use `npx autoskills update` to update managed skills separately.
+
+## Choose a scope
+
+| Command                                | What it does                                                                                   |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `npx autoskills --minimal`             | Select essential stack matches.                                                                |
+| `npx autoskills --for testing`         | Focus on a task. Other choices are `performance`, `accessibility`, `security` and `migration`. |
+| `npx autoskills --workspace apps/web`  | Scan and install inside a declared workspace.                                                  |
+| `npx autoskills -a cursor claude-code` | Target specific agents. Shared files live under `.agents/skills`.                              |
+| `npx autoskills search react`          | Search by skill name, author or technology. Omit the query to browse the catalog.              |
+| `npx autoskills add accessibility seo` | Choose specific registry skills.                                                               |
+
+AutoSkills checks versions, configuration, scripts and a bounded sample of imports. It evaluates technology combinations inside each workspace before merging suggestions at the root. Recommended skills start selected. Optional and specialized skills remain available for review. A task filter can return an empty list.
+
+## Inspect a project
+
+```sh
 npx autoskills ui
+npx autoskills doctor
+npx autoskills audit
+npx autoskills context
 ```
 
-Opens a local desk (bound to `127.0.0.1`) to browse the skills installed in the current project.
+- **Dashboard** opens on localhost. Explore the project map, inspect installed skills and agent access, browse the catalog or review updates. Pass `--port 4000 --no-open` to choose a port and launch the browser yourself.
+- **Doctor** shows your stack, available updates, missing or modified skills, broken links, duplicate copies and possible overlaps.
+- **Audit** compares local files to the lock and shows registry reviews, script files, declared tools and possible external commands. Its checks are heuristic. Review instructions before trusting them.
+- **Context** estimates description and full instruction tokens separately, assuming four characters per token. Links to the same target count once. Actual usage depends on the agent.
 
-### Claude Code summary
+## Update, restore or remove
 
-If `claude-code` is auto-detected or passed with `-a`, `autoskills` writes a `CLAUDE.md` file in your project root summarizing the markdown files installed under `.claude/skills`.
+```sh
+npx autoskills update --dry-run
+npx autoskills update astro --diff
+npx autoskills update astro
+```
 
-## Options
+Omit the name to update all managed skills or repair missing bundles. AutoSkills protects local edits and skills from other sources. A diff may download verified files into the cache. Long diffs are abbreviated.
 
-| Flag              | Description                                                |
-| ----------------- | ---------------------------------------------------------- |
-| `-y`, `--yes`     | Skip confirmation prompt, install all detected skills      |
-| `--dry-run`       | Show detected skills without installing anything           |
-| `--clear-cache`   | Clear the downloaded skills cache                          |
-| `-a`, `--agent`   | Install for specific IDEs only (e.g. `cursor claude-code`) |
-| `-v`, `--verbose` | Show install trace and error details                       |
-| `-h`, `--help`    | Show help message                                          |
+| Command                        | What it does                                                     |
+| ------------------------------ | ---------------------------------------------------------------- |
+| `npx autoskills restore astro` | Restore the previous verified version from this machine's cache. |
+| `npx autoskills remove astro`  | Remove the managed skill and associated agent links.             |
+| `npx autoskills --clear-cache` | Delete cached downloads and rollback copies.                     |
 
-`autoskills ui` also accepts `--port <number>` and `--no-open`.
+Use `-v` for installation details and `--help` for the full list of flags.
+
+## Teams and CI
+
+Pin the CLI version, commit your project's `skills-lock.json` and run the following from the directory containing the lockfile.
+
+```sh
+npx autoskills install --frozen-lockfile
+npx autoskills check --json
+```
+
+- A frozen install never rewrites the lock. The pinned bundle must be available from the matching registry, an existing verified installation or a verified local cache entry. Unknown, third-party and unavailable pins fail the install.
+- `check` exits with code 1 for missing recommendations, available updates, invalid managed bundles or broken links. The JSON report includes `ok`, `missing`, `issues` and `counts`. Use `check --minimal` to require only essential recommendations.
+- Without an interactive terminal, changes are previewed unless you request `--yes` or a frozen install. Cache clearing is an explicit action. Use `--json` for machine-readable output. Installation failures return a nonzero exit code.
+
+## Registry and integrity
+
+AutoSkills verifies downloaded files against the SHA-256 hashes in its manifest. Registry reviews apply to those exact files. Pending means the review was skipped or unavailable. Read the warnings on flagged skills and inspect scripts before use. Unattended installation with `--yes` can include skills with pending reviews.
 
 ## Supported Technologies
 
-`autoskills` detects **50+ technologies** from your `package.json`, lockfiles, Gradle files, and config files:
+AutoSkills recognizes 94 technologies and 24 combinations. Browse the [full detection map](https://github.com/midudev/autoskills/blob/main/packages/autoskills/skills-map.ts) or use the examples below to check how detection works.
 
 ### Frameworks & Libraries
 
@@ -136,15 +165,15 @@ If `claude-code` is auto-detected or passed with `-a`, `autoskills` writes a `CL
 
 ### Cloud & Deploy
 
-| Technology        | Detected from                                        |
-| ----------------- | ---------------------------------------------------- |
-| Vercel            | `vercel.json`, `.vercel/`, `@astrojs/vercel`         |
-| Cloudflare        | `wrangler`, `wrangler.toml`, `@astrojs/cloudflare`   |
-| Cloudflare Agents | `agents` package                                     |
-| Cloudflare AI     | `@cloudflare/ai` or AI binding in `wrangler.json`    |
-| Durable Objects   | `durable_objects` in `wrangler.json`/`wrangler.toml` |
-| Azure             | `@azure/*` packages                                  |
-| AWS               | `@aws-sdk/*`, `aws-cdk*` packages                    |
+| Technology        | Detected from                                                                   |
+| ----------------- | ------------------------------------------------------------------------------- |
+| Vercel            | `vercel.json`, `.vercel/`, `@astrojs/vercel`                                    |
+| Cloudflare        | `cf`, `cloudflare.config.ts`, `@astrojs/cloudflare` or legacy Wrangler settings |
+| Cloudflare Agents | `agents` package                                                                |
+| Cloudflare AI     | `@cloudflare/ai` or an AI binding in Cloudflare configuration                   |
+| Durable Objects   | `durableObjects` or `durable_objects` in Cloudflare configuration               |
+| Azure             | `@azure/*` packages                                                             |
+| AWS               | `@aws-sdk/*`, `aws-cdk*` packages                                               |
 
 ### AI
 
@@ -165,11 +194,11 @@ If `claude-code` is auto-detected or passed with `-a`, `autoskills` writes a `CL
 
 ### Web Frontend Detection
 
-Even without a framework, `autoskills` scans your file tree for web frontend signals (`.html`, `.css`, `.scss`, `.vue`, `.svelte`, `.jsx`, `.tsx`, `.twig`, `.blade.php`, etc.) and installs skills for frontend design, accessibility, and SEO.
+Even without a framework, `autoskills` scans your file tree for web frontend signals (`.html`, `.css`, `.scss`, `.vue`, `.svelte`, `.jsx`, `.tsx`, `.twig`, `.blade.php`, etc.) and suggests skills for frontend design, accessibility, and SEO.
 
 ## Combo Detection
 
-When multiple technologies are used together, `autoskills` detects **technology combos** and adds specialized skills for the combination:
+These are examples of combinations detected within a single workspace.
 
 - **Next.js + Supabase** — Supabase Postgres best practices for Next.js
 - **Next.js + Vercel AI SDK** — AI SDK patterns with Next.js
@@ -179,18 +208,8 @@ When multiple technologies are used together, `autoskills` detects **technology 
 - **React Native + Expo** — Native UI patterns
 - **React Hook Form + Zod** — Form validation patterns with Zod schemas
 - **GSAP + React** — GSAP animation patterns in React
-- **Cloudflare + Vite** — Vinext migration guide
+- **Cloudflare + Vite + Next.js** — Vinext migration guide
 - **Node.js + Express** — Express server patterns
-
-## How It Works
-
-Skills are markdown files that teach AI assistants how to work with specific technologies, following best practices and patterns from the official maintainers. `autoskills` installs them from its own curated registry: maintainers sync them from their upstream repositories (the ones listed on [skills.sh](https://skills.sh)), an AI security review blocks anything that attacks the user or plants a serious vulnerability, and every file is recorded with a SHA-256 hash that the CLI verifies before writing it. Skills the review allows can still carry a **security note** (normal practice worth knowing, such as an optional vendor feedback command) or a **security check ⚠** warning (something to look at before installing, such as an insecure example the agent might copy). The CLI shows the reasons before you confirm: move the cursor onto a skill in the selector, or run `--dry-run`.
-
-The detection runs entirely locally with zero network requests until installation begins.
-
-## Requirements
-
-- Node.js >= 24
 
 ## License
 

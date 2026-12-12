@@ -105,6 +105,14 @@ function main() {
       );
     }
 
+    if (
+      !entry.review ||
+      ((entry.review.model === "none" || entry.review.summary?.includes("review skipped")) &&
+        entry.review.status !== "pending") ||
+      (entry.review.status === "pending" && entry.securityCheck?.status === "ok")
+    ) {
+      errors.push(skillName + ": missing or inconsistent review status");
+    }
     validateEntryFiles(skillName, entry, errors);
   }
 

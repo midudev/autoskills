@@ -362,9 +362,9 @@ describe("multiSelect", () => {
     );
   });
 
-  it("returns all items when stdin is not a TTY", async () => {
+  it("never confirms items when stdin is not a TTY", async () => {
     const items = [{ name: "a" }, { name: "b" }];
     const result = await multiSelect(items, { labelFn: (x) => x.name });
-    deepStrictEqual(result, items);
+    deepStrictEqual(result, []);
   });
 });

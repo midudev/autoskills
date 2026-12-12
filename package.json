@@ -18,17 +18,22 @@
   },
   "dependencies": {
     "@tailwindcss/vite": "4.3.5",
-    "astro": "7.4.14",
+    "astro": "7.5.0",
     "tailwindcss": "4.3.5"
   },
   "devDependencies": {
-    "cf": "1.0.0",
-    "oxfmt": "0.81.0",
-    "oxlint": "1.96.0",
-    "wrangler": "4.171.0"
+    "cf": "1.1.0",
+    "oxfmt": "0.82.0",
+    "oxlint": "1.97.0",
+    "wrangler": "4.173.1"
   },
   "engines": {
     "node": ">=24.0.0"
   },
-  "packageManager": "pnpm@10.34.6"
+  "packageManager": "pnpm@10.34.10",
+  "pnpm": {
+    "overrides": {
+      "css-what@7": "8.1.0"
+    }
+  }
 }

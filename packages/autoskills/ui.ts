@@ -53,7 +53,7 @@ function renderAnimatedLogo(frame: number, speed: number): string[] {
 
 export async function printBanner(version: string): Promise<void> {
   const ver = `v${version}`;
-  const subtitle = `Auto-install the best AI skills for your project · ${ver}`;
+  const subtitle = `Manage AI skills for your project · ${ver}`;
 
   if (!process.stdout.isTTY || "NO_COLOR" in process.env) {
     log();
@@ -139,7 +139,7 @@ export function multiSelect<T>(
     );
   }
 
-  if (!process.stdin.isTTY) return Promise.resolve(items);
+  if (!process.stdin.isTTY) return Promise.resolve([]);
 
   return new Promise((resolve) => {
     const selected = initialSelected

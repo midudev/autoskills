@@ -1,7 +1,7 @@
 {
   "name": "autoskills",
   "short_name": "autoskills",
-  "description": "Auto-install the best AI skills for your project",
+  "description": "Discover, review and manage AI agent skills for your project",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0a0a0a",

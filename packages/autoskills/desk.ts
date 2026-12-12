@@ -5,13 +5,9 @@ import { dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AddressInfo } from "node:net";
 
-import {
-  detectAgents,
-  detectTechnologies,
-  collectSkills,
-  getInstalledSkillNames,
-  parseSkillPath,
-} from "./lib.ts";
+import { detectAgents } from "./lib.ts";
+import { projectReport } from "./manager.ts";
+import { changes } from "./changes.ts";
 import {
   readSkillDetail,
   readSkillFile,
@@ -19,7 +15,7 @@ import {
   scanInstalledSkills,
 } from "./inventory.ts";
 import type { InventoryOptions } from "./inventory.ts";
-import { installSkill, securityCheckForSkillPath } from "./installer.ts";
+import { installSkill } from "./installer.ts";
 import type { InstallSecurityCheck } from "./installer.ts";
 import { dim, green, log, yellow } from "./colors.ts";
 
@@ -118,34 +114,17 @@ async function parseJsonBody(req: IncomingMessage): Promise<unknown> {
 function snapshot(opts: DeskOptions) {
   const projectDir = resolve(opts.projectDir);
   const inventory = scanInstalledSkills(inventoryOpts(opts));
-  const { detected, isFrontend, combos } = detectTechnologies(projectDir);
-  const installedNames = getInstalledSkillNames(projectDir);
-  const recommended = collectSkills({ detected, isFrontend, combos, installedNames }).map(
-    (entry) => {
-      const { skillName } = parseSkillPath(entry.skill);
-      const security = securityCheckForSkillPath(entry.skill);
-      return {
-        skill: entry.skill,
-        name: skillName || entry.skill,
-        sources: entry.sources,
-        installed: entry.installed,
-        security: security
-          ? { status: security.status, summary: security.summary, findings: security.findings }
-          : null,
-      };
-    },
-  );
-
+  const report = projectReport(projectDir, undefined, inventory.skills);
   return {
-    projectDir: inventory.projectDir,
+    ...report,
+    projectDir,
     homeDir: inventory.homeDir,
     agents: detectAgents(inventory.homeDir),
     drawers: inventory.drawers,
     installed: inventory.skills,
-    recommended,
-    detected: detected.map((tech) => tech.name),
-    combos: combos.map((combo) => combo.name),
-    isFrontend,
+    detected: [...new Set(report.workspaces.flatMap((w) => w.technologies))],
+    combos: report.workspaces.flatMap((w) => w.combos),
+    isFrontend: report.workspaces.some((w) => w.isFrontend),
   };
 }
 
@@ -185,6 +164,13 @@ export function createDeskRequestListener(opts: DeskOptions) {
     }
 
     const method = req.method || "GET";
+    if (
+      (req.headers.origin && req.headers.origin !== "http://" + req.headers.host) ||
+      (method === "POST" && req.headers["content-type"]?.split(";")[0] !== "application/json")
+    ) {
+      json(res, 403, { error: "Use the local desk to manage skills" });
+      return;
+    }
     const url = new URL(req.url || "/", "http://127.0.0.1");
     const path = url.pathname;
 
@@ -220,6 +206,13 @@ export function createDeskRequestListener(opts: DeskOptions) {
         return;
       }
 
+      if (method === "POST" && path === "/api/changes") {
+        const { name } = (await parseJsonBody(req)) as { name: string };
+        const item = projectReport(projectDir).skills.find((s) => s.name === name);
+        if (!item || item.status !== "update")
+          return json(res, 404, { error: "No update available" });
+        return json(res, 200, await changes(projectDir, item));
+      }
       if (method === "POST" && path === "/api/remove") {
         const body = (await parseJsonBody(req)) as { ids?: unknown };
         const ids = Array.isArray(body.ids) ? body.ids.filter((id) => typeof id === "string") : [];

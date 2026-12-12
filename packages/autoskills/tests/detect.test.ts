@@ -1483,13 +1483,13 @@ describe("detectTechnologies (monorepo)", () => {
     strictEqual(isFrontend, true);
   });
 
-  it("detects combos across workspaces", () => {
+  it("keeps combos within a workspace", () => {
     writePackageJson(tmp.path, { dependencies: { next: "^15" }, workspaces: ["packages/*"] });
     addWorkspace(tmp.path, "packages/db", { dependencies: { "@supabase/supabase-js": "^2" } });
     const { combos } = detectTechnologies(tmp.path);
     ok(
-      combos.some((c) => c.id === "nextjs-supabase"),
-      "cross-workspace combo should be detected",
+      !combos.some((c) => c.id === "nextjs-supabase"),
+      "unrelated workspaces must not be combined",
     );
   });
 

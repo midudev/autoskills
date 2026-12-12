@@ -1,655 +1,81 @@
 ---
 import Layout from '../layouts/Layout.astro';
+import Command from '../components/Command.astro';
+import Commands from '../components/Commands.astro';
+import Terminal from '../components/Terminal.astro';
+import Registry from '../components/Registry.astro';
+import Sponsors from '../components/Sponsors.astro';
 import '../styles/global.css';
+import { LOGO_LINES } from '../logo.js';
+import { getIcon } from '../icons';
 import cliPkg from '../../packages/autoskills/package.json';
+import { SKILLS_MAP, COMBO_SKILLS_MAP } from '../../packages/autoskills/skills-map.ts';
+import { skills } from '../../packages/autoskills/skills-registry/index.json';
 
-// Emitted as hashed files and lazy-loaded: inlining them added ~270 KB to the HTML.
-const iconUrls = import.meta.glob<string>('../icons/*.svg', { query: '?url&no-inline', import: 'default', eager: true });
-
-function toFilename(name: string) {
-  return name.toLowerCase().replace(/#/g, 'sharp').replace(/\//g, '-').replace(/\s+/g, '-').replace(/\./g, '') + '.svg';
-}
-
-function getIcon(name: string): string | undefined {
-  const key = `../icons/${toFilename(name)}`;
-  return iconUrls[key];
-}
-
-interface Sponsor {
-  login: string;
-  id: number;
-}
-
-const featuredSponsors: Sponsor[] = [
-  { login: 'crisvegadev', id: 17342446 },
-  { login: 'pmNiko', id: 18277737 },
-  { login: 'santiagohernandezs', id: 68081080 },
-  { login: 'joelguizado', id: 71227026 },
-  { login: 'SergioAcostaTer', id: 98357160 },
-  { login: 'Bykhe', id: 141531098 },
-  { login: 'ChristianUtria', id: 164814299 },
-  { login: 'x1xhlol', id: 185671340 },
-  { login: 'Gjusev', id: 71157156 },
-  { login: 'meogiegieuax', id: 207284467 },
-  { login: 'sneugoeanxuer', id: 212690065 },
-  { login: 'cereauaioer', id: 264738581 },
-  { login: 'architest8', id: 264739452 },
-];
-
-let sponsors: Sponsor[] = featuredSponsors;
-
-try {
-  const token = import.meta.env.GITHUB_TOKEN;
-  if (token) {
-    const res = await fetch('https://api.github.com/graphql', {
-      method: 'POST',
-      headers: {
-        Authorization: `bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        query: `{
-          user(login: "midudev") {
-            sponsorshipsAsMaintainer(first: 100, activeOnly: true) {
-              nodes {
-                sponsorEntity {
-                  ... on User { login databaseId }
-                  ... on Organization { login databaseId }
-                }
-              }
-            }
-          }
-        }`,
-      }),
-    });
-    const data = await res.json();
-    const live = (data?.data?.user?.sponsorshipsAsMaintainer?.nodes ?? [])
-      .map((n: any) => ({
-        login: n.sponsorEntity?.login,
-        id: n.sponsorEntity?.databaseId,
-      }))
-      .filter((s: Sponsor) => s.login && s.id);
-    if (live.length > 0) sponsors = live;
-  }
-} catch {
-  // Falls back to featuredSponsors
-}
-
-const { SKILLS_MAP } = await import('../../packages/autoskills/skills-map.ts');
-const cliVersion = cliPkg.version;
-
-const popularityOrder = [
-  'react',
-  'nextjs',
-  'typescript',
-  'node',
-  'python',
-  'tailwind',
-  'vue',
-  'vite',
-  'angular',
-  'java',
-  'springboot',
-  'go',
-  'rust',
-  'dotnet',
-  'csharp',
-  'aspnetcore',
-  'php',
-  'laravel',
-  'django',
-  'fastapi',
-  'flask',
-  'svelte',
-  'astro',
-  'nuxt',
-  'react-native',
-  'expo',
-  'flutter',
-  'dart',
-  'android',
-  'kotlin-multiplatform',
-  'swiftui',
-  'express',
-  'nestjs',
-  'shadcn',
-  'zod',
-  'react-hook-form',
-  'react-router',
-  'tanstack-start',
-  'prisma',
-  'drizzle',
-  'supabase',
-  'vitest',
-  'playwright',
-  'bun',
-  'ruby',
-  'rails',
-  'aws',
-  'azure',
-  'cloudflare',
-  'vercel-deploy',
-  'vercel-ai',
-  'terraform',
-  'stripe',
-  'clerk',
-  'better-auth',
-  'turborepo',
-  'electron',
-  'tauri',
-  'wordpress',
-  'pandas',
-  'numpy',
-  'pydantic',
-  'pytest',
-  'requests',
-  'scikit-learn',
-  'sqlalchemy',
-  'celery',
-  'hono',
-  'elysia',
-  'threejs',
-  '@react-three/fiber',
-  'gsap',
-  'pinia',
-  'neon',
-  'instantdb',
-  'remotion',
-  'chrome-extension',
-  'cloudflare-durable-objects',
-  'cloudflare-agents',
-  'cloudflare-ai',
-  'elevenlabs',
-  'fastmcp',
-  'oxlint',
-  'bash',
-  'aspnet-blazor',
-  'aspnet-minimal-api',
-  'rspec',
-  'sidekiq',
-  'rubocop',
-  'redis-ruby',
-  'postgres-ruby',
-  'sorbet',
-  'activeadmin',
-  'devise',
-];
-
-const LOGO_LINES = [
-  ' █████╗ ██╗   ██╗████████╗ ██████╗ ███████╗██╗  ██╗██╗██╗     ██╗     ███████╗',
-  '██╔══██╗██║   ██║╚══██╔══╝██╔═══██╗██╔════╝██║ ██╔╝██║██║     ██║     ██╔════╝',
-  '███████║██║   ██║   ██║   ██║   ██║███████╗█████╔╝ ██║██║     ██║     ███████╗',
-  '██╔══██║██║   ██║   ██║   ██║   ██║╚════██║██╔═██╗ ██║██║     ██║     ╚════██║',
-  '██║  ██║╚██████╔╝   ██║   ╚██████╔╝███████║██║  ██╗██║███████╗███████╗███████║',
-  '╚═╝  ╚═╝ ╚═════╝    ╚═╝    ╚═════╝ ╚══════╝╚═╝  ╚═╝╚═╝╚══════╝╚══════╝╚══════╝',
-].join('\n');
-
-// Most used first; technologies without skills yet go last.
-const rank = (id: string) => {
-  const i = popularityOrder.indexOf(id);
-  return i === -1 ? Infinity : i;
-};
-const skillsMap = [...SKILLS_MAP].sort(
-  (a, b) => Number(b.skills.length > 0) - Number(a.skills.length > 0) || rank(a.id) - rank(b.id),
-);
-
+const preview = cliPkg.version === '0.4.1';
+const tech = ['React', 'TypeScript', 'Vue', 'Python', 'Astro', 'Tailwind CSS', 'Rust', 'Node.js'];
+const repo = 'https://github.com/midudev/autoskills';
 ---
-
 <Layout>
-  <!-- Left column: scrollable content -->
-  <main class="text-sm leading-relaxed px-6 py-12 lg:w-1/2 lg:pl-12 lg:pr-8 lg:py-16">
+  <main>
+    <a class="skip" href="#commands">Skip to commands</a>
+    <pre class="ascii-reveal logo" aria-hidden="true">{LOGO_LINES}</pre>
+    <h1><span class="sr-only">AutoSkills. </span>Detect your tech stack and manage AI agent skills for your project.</h1>
 
-    <!-- ASCII Logo (animated reveal) -->
-    <pre class="ascii-reveal w-fit text-[6px] sm:text-xs lg:text-[9px] leading-none mb-8 h-[6lh] overflow-hidden" aria-hidden="true">{LOGO_LINES}</pre>
+    <h2 class="try">Try it now</h2>
+    <Command primary command="npx autoskills --dry-run" />
+    <nav aria-label="Main">
+      {preview && <a href="#preview"><span class="wide">Manager </span>Preview</a>}
+      <a href="#commands">Commands</a>
+      <a href="#registry">Registry</a>
+      <a href={repo}>GitHub ↗</a>
+    </nav>
 
-    <h1 class="text-zinc-400 mb-8">
-      Auto-detect your tech stack and install the best<br/>
-      AI agent skills for your project.
-    </h1>
+    <Terminal />
 
-    <!-- Install command -->
-    <div class="mb-12">
-      <p class="text-zinc-600 mb-2 uppercase tracking-widest text-xs">Try it now</p>
-      <div class="flex items-center gap-3 bg-zinc-900/80 border border-zinc-800 px-4 py-3 w-fit cursor-pointer group" id="install-cmd">
-        <span class="text-zinc-600">$</span>
-        <span class="text-zinc-100">npx autoskills</span>
-        <button
-          class="ml-6 text-zinc-600 hover:text-zinc-300 transition-colors"
-          aria-label="Copy command"
-          id="copy-btn"
-        >
-          <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-          </svg>
-        </button>
-      </div>
-    </div>
-
-    <!-- Terminal (mobile/tablet only — on desktop it's the fixed right panel) -->
-    <div class="mb-16 lg:fixed lg:top-0 lg:right-0 lg:w-1/2 lg:h-screen lg:mb-0 lg:flex lg:flex-col lg:p-8 xl:p-12 lg:border-l lg:border-zinc-800/50 lg:z-10">
-      <p class="text-zinc-600 mb-2 uppercase tracking-widest text-xs lg:hidden">Output</p>
-      <div class="border border-zinc-800 bg-zinc-950 lg:w-full lg:rounded-lg lg:overflow-hidden lg:shadow-2xl lg:shadow-black/20 lg:flex lg:flex-col lg:max-h-full lg:h-full" id="terminal" data-version={cliVersion}>
-        <div class="flex items-center gap-1.5 px-3 py-2 border-b border-zinc-800 shrink-0">
-          <span class="w-2.5 h-2.5 rounded-full bg-zinc-800"></span>
-          <span class="w-2.5 h-2.5 rounded-full bg-zinc-800"></span>
-          <span class="w-2.5 h-2.5 rounded-full bg-zinc-800"></span>
-        </div>
-        <div class="p-4 text-xs leading-relaxed overflow-x-auto overflow-y-auto whitespace-pre h-[420px] lg:h-auto lg:min-h-0 lg:flex-1" id="term-body"></div>
-      </div>
-    </div>
-
-    <!-- Separator -->
-    <div class="mb-12 h-0.5 w-full bg-zinc-700"></div>
-
-    <!-- How it works -->
-    <div class="mb-12">
-      <p class="text-zinc-600 mb-6 uppercase tracking-widest text-xs">How it works</p>
-      <div class="space-y-4">
-        <div class="flex gap-4">
-          <span class="text-zinc-600 shrink-0">[1]</span>
-          <div>
-            <p class="text-zinc-200">Run the command</p>
-            <p class="text-zinc-500">Execute <span class="text-zinc-400">npx autoskills</span> in your project root.</p>
-          </div>
-        </div>
-        <div class="flex gap-4">
-          <span class="text-zinc-600 shrink-0">[2]</span>
-          <div>
-            <p class="text-zinc-200">Auto-detect</p>
-            <p class="text-zinc-500">Scans your package.json and config files to detect your stack.</p>
-          </div>
-        </div>
-        <div class="flex gap-4">
-          <span class="text-zinc-600 shrink-0">[3]</span>
-          <div>
-            <p class="text-zinc-200">Use the curated registry</p>
-            <p class="text-zinc-500">Skills are synced, reviewed, and stored in the autoskills registry instead of installed directly from upstream sources.</p>
-          </div>
-        </div>
-        <div class="flex gap-4">
-          <span class="text-zinc-600 shrink-0">[4]</span>
-          <div>
-            <p class="text-zinc-200">Verify before writing</p>
-            <p class="text-zinc-500">Only the selected skill files are downloaded, checked against recorded SHA-256 hashes, and written locally.</p>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Separator -->
-    <div class="mb-12 h-0.5 w-full bg-zinc-700"></div>
-
-    <!-- Options -->
-    <div class="mb-12">
-      <p class="text-zinc-600 mb-6 uppercase tracking-widest text-xs">Options</p>
-      <div class="space-y-2">
-        <div class="flex gap-2">
-          <span class="text-cyan-400 w-40 shrink-0">-y, --yes</span>
-          <span class="text-zinc-500">Skip confirmation prompt</span>
-        </div>
-        <div class="flex gap-2">
-          <span class="text-cyan-400 w-40 shrink-0">--dry-run</span>
-          <span class="text-zinc-500">Show skills without installing</span>
-        </div>
-        <div class="flex gap-2">
-          <span class="text-cyan-400 w-40 shrink-0">-v, --verbose</span>
-          <span class="text-zinc-500">Show error details on failure</span>
-        </div>
-        <div class="flex gap-2">
-          <span class="text-cyan-400 w-40 shrink-0">-a, --agent</span>
-          <span class="text-zinc-500">Install for specific IDEs only (e.g. cursor, claude-code)</span>
-        </div>
-        <div class="flex gap-2">
-          <span class="text-cyan-400 w-40 shrink-0">--clear-cache</span>
-          <span class="text-zinc-500">Clear the downloaded skills cache</span>
-        </div>
-        <div class="flex gap-2">
-          <span class="text-cyan-400 w-40 shrink-0">-h, --help</span>
-          <span class="text-zinc-500">Show help message</span>
-        </div>
-        <div class="flex gap-2">
-          <span class="text-cyan-400 w-40 shrink-0">ui</span>
-          <span class="text-zinc-500">Browse installed skills in a local web desk</span>
-        </div>
-      </div>
-    </div>
-
-    <!-- Separator -->
-    <div class="mb-12 h-0.5 w-full bg-zinc-700"></div>
-
-    <!-- Supported Technologies & Skills -->
-    <div class="mb-12">
-      <p class="text-zinc-600 mb-2 uppercase tracking-widest text-xs">Supported technologies & skills</p>
-      <p class="text-zinc-600 mb-6">Each technology auto-installs curated skills from the audited autoskills registry. Links open the original skill pages for context.</p>
-      <div class="space-y-0">
-        {skillsMap.map((tech) => (
-          <div class="group border-b border-zinc-800/40 py-2.5 first:border-t [content-visibility:auto] [contain-intrinsic-size:auto_2.5rem]">
-            <div class="flex items-start gap-3">
-              <div class="flex items-center gap-2 w-32 shrink-0 pt-px">
-                {getIcon(tech.name) ? (
-                  <img src={getIcon(tech.name)} alt="" width="14" height="14" loading="lazy" decoding="async" class="w-3.5 h-3.5 shrink-0 opacity-50 group-hover:opacity-100 transition-opacity" />
-                ) : (
-                  <span class="w-3.5 h-3.5 shrink-0"></span>
-                )}
-                <span class="text-zinc-300 group-hover:text-zinc-100 transition-colors text-xs">{tech.name}</span>
-              </div>
-              <div class="flex-1 min-w-0">
-                {tech.skills.length > 0 ? (
-                  <div class="flex flex-wrap gap-x-3 gap-y-0.5">
-                    {tech.skills.map((skill) => (
-                      <a
-                        href={skill.startsWith('http') ? skill : `https://skills.sh/${skill}`}
-                        target="_blank"
-                        rel="noopener"
-                        class="text-xs text-zinc-600 hover:text-cyan-400 transition-colors"
-                      >{skill.startsWith('http') ? new URL(skill).hostname + new URL(skill).pathname : skill.split('/').slice(2).join('/')}</a>
-                    ))}
-                  </div>
-                ) : (
-                  <span class="text-xs text-zinc-700 italic">no skills yet</span>
-                )}
-              </div>
-            </div>
-          </div>
+    <section class="section" id="workflow">
+      <h2>How it works</h2>
+      <ol class="steps">
+        <li>
+          <h3>Scan your project</h3>
+          <p>Run <code>npx autoskills</code> from your project root. Add <code>--dry-run</code> to preview matches without installing.</p>
+        </li>
+        <li>
+          <h3>Get recommendations by workspace</h3>
+          <p>AutoSkills checks dependencies, versions, config files, scripts and imports. Each app in a monorepo gets its own matches.</p>
+        </li>
+        <li>
+          <h3>Review changes before installing</h3>
+          <p>Inspect sources, review notes and diffs. AutoSkills verifies selected files with SHA-256 and protects local edits.</p>
+        </li>
+        <li>
+          <h3>Keep your team in sync</h3>
+          <p>Commit <code>skills-lock.json</code> and pin the CLI version. Use frozen installs and <code>check --json</code> in CI, or restore a cached version locally.</p>
+        </li>
+      </ol>
+    </section>
+    <Commands preview={preview} />
+    <section class="section" id="registry">
+      <h2>Supported technologies &amp; skills</h2>
+      <p class="coverage">{Object.keys(skills).length} skills · {SKILLS_MAP.length} technologies<span class="combos">{COMBO_SKILLS_MAP.length} combinations</span></p>
+      <div class="shortcuts">
+        {tech.map(name => (
+          <button type="button" data-tech={name} title={name} aria-label={`Find ${name} skills`}>
+            <img src={getIcon(name)} width="18" height="18" alt="" />
+          </button>
         ))}
       </div>
+      <Registry />
+    </section>
+
+    <div class="section">
+      <Sponsors />
+      <nav aria-label="Resources">
+        <a href={repo + '#readme'}>Documentation ↗</a>
+        <a href="https://www.npmjs.com/package/autoskills">npm · v{cliPkg.version} ↗</a>
+        <a href={repo + '/blob/main/LICENSE'}>CC BY-NC 4.0 ↗</a>
+      </nav>
     </div>
-
-    <!-- Separator -->
-    <div class="mb-12 h-0.5 w-full bg-zinc-700"></div>
-
-    <!-- Footer -->
-    <footer class="text-zinc-600 space-y-4 pb-8">
-      <p>
-        Made by <a href="https://midu.dev" target="_blank" rel="noopener" class="text-zinc-400 underline underline-offset-2 decoration-zinc-700 hover:decoration-zinc-400 transition-colors">midudev</a>{sponsors.length > 0 && ' with the support of'}
-      </p>
-
-      <div class="flex items-center -space-x-1.5">
-        {sponsors.map((s, i) => (
-          <a
-            href={`https://github.com/${s.login}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            class="sponsor-avatar relative hover:z-10"
-            style={`--i: ${i}`}
-          >
-            <img
-              src={`https://avatars.githubusercontent.com/u/${s.id}?s=64&v=4`}
-              alt={s.login}
-              width="32"
-              height="32"
-              class="size-8 rounded-full border-2 border-zinc-900 shadow-sm shadow-black/30"
-              loading="lazy"
-              decoding="async"
-            />
-            <span class="sponsor-tip">@{s.login}</span>
-          </a>
-        ))}
-
-        <a
-          href="https://github.com/sponsors/midudev"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="relative hover:z-10 transition-transform hover:scale-110 flex items-center justify-center size-8 rounded-full border-2 border-dashed border-zinc-700 bg-zinc-900 text-zinc-500 hover:border-zinc-500 hover:text-zinc-300"
-          title="Support this project"
-        >
-          <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5l0 14" /><path d="M5 12l14 0" /></svg>
-        </a>
-      </div>
-
-      <a
-        href="https://github.com/sponsors/midudev"
-        target="_blank"
-        rel="noopener noreferrer"
-        class="inline-flex items-center gap-1.5 text-xs text-zinc-500 hover:text-pink-400 transition-colors no-underline group"
-      >
-        <svg class="w-3.5 h-3 text-pink-600 group-hover:text-pink-400 transition-colors" viewBox="0 0 12 10" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path d="M2 0h2v1H2zM8 0h2v1H8zM1 1h4v1H1zM7 1h4v1H7zM0 2h12v1H0zM1 3h10v1H1zM2 4h8v1H2zM3 5h6v1H3zM4 6h4v1H4zM5 7h2v1H5z"/></svg>
-        Support this project on GitHub Sponsors
-      </a>
-
-      <p>
-        <a href="https://github.com/midudev/autoskills" target="_blank" rel="noopener" class="text-zinc-500 underline underline-offset-2 decoration-zinc-700 hover:decoration-zinc-400 hover:text-zinc-300 transition-colors">github</a>
-      </p>
-    </footer>
-
   </main>
-
-  <script>
-    // ── Copy button ───────────────────────────────────────────
-    document.getElementById('copy-btn')?.addEventListener('click', async () => {
-      await navigator.clipboard.writeText('npx autoskills')
-      const btn = document.getElementById('copy-btn')
-      if (btn) {
-        btn.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`
-        setTimeout(() => {
-          btn.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>`
-        }, 2000)
-      }
-    })
-
-    document.getElementById('install-cmd')?.addEventListener('click', async (e) => {
-      if ((e.target as HTMLElement).closest('#copy-btn')) return
-      await navigator.clipboard.writeText('npx autoskills')
-    })
-
-    // ── Terminal animation ────────────────────────────────────
-    const C = {
-      z4: 'color:#a1a1aa',  // zinc-400
-      z5: 'color:#71717a',  // zinc-500
-      z6: 'color:#52525b',  // zinc-600
-      z7: 'color:#3f3f46',  // zinc-700
-      cy: 'color:#22d3ee',  // cyan-400
-      c3: 'color:#67e8f9',  // cyan-300
-      em: 'color:#34d399',  // emerald-400
-      wh: 'color:#f4f4f5',  // zinc-100
-      gn: 'color:#22c55e',  // green-500
-      yw: 'color:#facc15',  // yellow-400
-      pk: 'color:#f472b6',  // pink-400
-    }
-
-    function s(style: string, text: string) {
-      return `<span style="${style}">${text}</span>`
-    }
-
-    type Step = { html: string; delay: number; class?: string } | { type: 'char'; text: string; target: string; charDelay: number; delay: number }
-
-    const version = document.getElementById('terminal')?.dataset.version || '0.0.0'
-    const ver = `v${version}`
-    const bannerTitle = '   autoskills'
-    const bannerGap = ' '.repeat(Math.max(1, 39 - bannerTitle.length - ver.length - 3))
-
-    const BANNER = [
-      "   ┌─┐┬ ┬┌┬┐┌─┐┌─┐┬┌─┬┬  ┬  ┌─┐",
-      "   ├─┤│ │ │ │ │└─┐├┴┐││  │  └─┐",
-      "   ┴ ┴└─┘ ┴ └─┘└─┘┴ ┴┴┴─┘┴─┘└─┘",
-    ]
-
-    const TECH_NAMES = ['Next.js', 'React', 'Tailwind CSS', 'TypeScript', 'Supabase', 'Astro']
-    const COL_WIDTH = Math.max(...TECH_NAMES.map(n => n.length)) + 3
-    const TECH_ROWS: string[] = []
-    for (let i = 0; i < TECH_NAMES.length; i += 3) {
-      const row = TECH_NAMES.slice(i, i + 3)
-        .map(n => s(C.gn, '✔') + ' ' + n.padEnd(COL_WIDTH))
-        .join('')
-      TECH_ROWS.push('     ' + row)
-    }
-
-    const SKILL_LIST = [
-      { skill: 'vercel-react-best-practices', source: 'React' },
-      { skill: 'vercel-composition-patterns', source: 'React' },
-      { skill: 'next-cache-components-adoption', source: 'Next.js' },
-      { skill: 'astro', source: 'Astro' },
-      { skill: 'tailwind-css-patterns', source: 'Tailwind CSS' },
-      { skill: 'typescript-advanced-types', source: 'TypeScript' },
-      { skill: 'react-hook-form-zod', source: 'React Hook Form + Zod' },
-      { skill: 'supabase-postgres-best-practices', source: 'Supabase' },
-      { skill: 'frontend-design', source: 'Frontend' },
-    ]
-
-    const maxSkillLen = Math.max(...SKILL_LIST.map(sk => sk.skill.length))
-    const SKILLS = SKILL_LIST.map((sk, i) => {
-      const num = String(i + 1).padStart(2, ' ')
-      const pad = ' '.repeat(maxSkillLen - sk.skill.length)
-      return s(C.z6, `   ${num}.`) + ' ' + s(C.c3, sk.skill) + pad + '  ' + s(C.z7, `← ${sk.source}`)
-    })
-
-    function buildSteps(): Step[] {
-      const steps: Step[] = []
-      const d = (delay: number, html: string, cls?: string) =>
-        steps.push({ html, delay, class: cls })
-
-      steps.push({ type: 'char', text: '$ npx autoskills', target: 'cmd-line', charDelay: 60, delay: 400 })
-
-      // Banner
-      d(500, '')
-      d(30, `<pre class="ascii-reveal w-fit leading-none" style="--reveal-duration:.8s">${BANNER.join('\n')}</pre>`)
-      d(0, '')
-
-      // Detected technologies
-      d(400, s(C.cy, '   ▸ ') + s(C.wh, 'Detected technologies:'))
-      d(200, '')
-      for (const row of TECH_ROWS) d(120, row)
-      d(0, '')
-
-      // Skills to install
-      d(400, s(C.cy, '   ▸ ') + s(C.wh, 'Skills to install ') + s(C.z6, `(${SKILL_LIST.length})`))
-      d(200, '')
-      for (const r of SKILLS) d(100, r)
-      d(0, '')
-
-      // Confirm prompt
-      d(400, '   Install ' + s(C.wh, String(SKILL_LIST.length)) + ' skills? ' + s(C.z6, '[Y/n]') + ' <span id="term-cursor" class="animate-pulse" style="' + C.z4 + '">▋</span>')
-      d(800, '__ANSWER_Y__')
-
-      // Installing
-      d(300, '')
-      d(0, s(C.cy, '   ▸ ') + s(C.wh, 'Verifying curated registry...'))
-      d(200, s(C.gn, '   ✔ ') + s(C.z5, 'manifest and hashes loaded'))
-      d(200, '')
-      d(0, s(C.cy, '   ▸ ') + s(C.wh, 'Installing skills...'))
-      d(200, '')
-      for (const sk of SKILL_LIST) {
-        d(0, '__SPINNER__' + sk.skill)
-        d(400 + Math.random() * 500, '__DONE__' + JSON.stringify(sk))
-      }
-
-      // Summary
-      d(400, '')
-      d(0, s(C.gn, `   ✔ Done! ${SKILL_LIST.length} skills installed in 3.2s.`))
-      d(200, '')
-      d(0, s(C.pk, '   Enjoyed autoskills? Consider sponsoring → https://github.com/sponsors/midudev'))
-      d(0, '')
-
-      return steps
-    }
-
-    async function sleep(ms: number) {
-      return new Promise(r => setTimeout(r, ms))
-    }
-
-    async function runAnimation() {
-      const body = document.getElementById('term-body')!
-      body.innerHTML = ''
-
-      const steps = buildSteps()
-
-      for (const step of steps) {
-        if ('type' in step && step.type === 'char') {
-          const line = document.createElement('p')
-          line.id = step.target
-          body.appendChild(line)
-          const cursor = '<span class="animate-pulse" style="' + C.z4 + '">▋</span>'
-          for (let i = 0; i < step.text.length; i++) {
-            const ch = step.text[i]
-            const sofar = step.text.slice(0, i + 1)
-            const colored = sofar.startsWith('$ ')
-              ? '<span style="' + C.z6 + '">$ </span><span style="' + C.z4 + '">' + sofar.slice(2) + '</span>'
-              : sofar
-            line.innerHTML = colored + cursor
-            await sleep(step.charDelay)
-          }
-          line.innerHTML = '<span style="' + C.z6 + '">$ </span><span style="' + C.z4 + '">npx autoskills</span>'
-          await sleep(step.delay)
-          continue
-        }
-
-        const { html, delay } = step as { html: string; delay: number; class?: string }
-
-        // Special: answer Y
-        if (html === '__ANSWER_Y__') {
-          const cursor = document.getElementById('term-cursor')
-          if (cursor) cursor.outerHTML = s(C.wh, 'Y')
-          await sleep(delay)
-          continue
-        }
-
-        // Special: spinner
-        if (html.startsWith('__SPINNER__')) {
-          const skill = html.replace('__SPINNER__', '')
-          const line = document.createElement('p')
-          line.id = 'install-line'
-          line.innerHTML = s(C.z6, '   ◌ ') + s(C.z5, skill + '...')
-          body.appendChild(line)
-          body.scrollTop = body.scrollHeight
-          await sleep(delay)
-          continue
-        }
-
-        // Special: done
-        if (html.startsWith('__DONE__')) {
-          const inst = JSON.parse(html.replace('__DONE__', ''))
-          const line = document.getElementById('install-line')
-          if (line) {
-            line.innerHTML = s(C.em, '   ✔ ' + inst.skill)
-            line.removeAttribute('id')
-          }
-          body.scrollTop = body.scrollHeight
-          await sleep(delay)
-          continue
-        }
-
-        const line = document.createElement('p')
-        line.innerHTML = html || '&nbsp;'
-        if ((step as any).class) line.className = (step as any).class
-        body.appendChild(line)
-        body.scrollTop = body.scrollHeight
-        if (delay > 0) await sleep(delay)
-      }
-    }
-
-    // Only animate while the terminal is on screen and the tab is visible.
-    const terminal = document.getElementById('terminal')
-    let onScreen = false
-    let resume: (() => void) | null = null
-
-    function maybeResume() {
-      if (onScreen && !document.hidden && resume) {
-        resume()
-        resume = null
-      }
-    }
-
-    function whenVisible(): Promise<void> {
-      if (onScreen && !document.hidden) return Promise.resolve()
-      return new Promise((r) => { resume = r })
-    }
-
-    async function loop() {
-      while (true) {
-        await whenVisible()
-        await runAnimation()
-        await sleep(4000)
-      }
-    }
-
-    if (terminal) {
-      new IntersectionObserver((entries) => {
-        onScreen = entries[0].isIntersecting
-        maybeResume()
-      }, { threshold: 0.3 }).observe(terminal)
-      document.addEventListener('visibilitychange', maybeResume)
-      loop()
-    }
-  </script>
+  <div role="status" id="copy-feedback"></div>
 </Layout>

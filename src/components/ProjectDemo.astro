@@ -1,0 +1,174 @@
+---
+import { projectMapSvg } from "../../packages/autoskills/studio/map.js";
+import { sampleProject, ranking, installed, workspaces } from "../sample-project.js";
+const tokens = (n: number) => `~${n.toLocaleString("en-US")} tokens`;
+const fullSize = installed.reduce((sum, entry) => sum + entry.instructions, 0);
+const largest = installed.reduce((a, b) => a.instructions >= b.instructions ? a : b);
+const panels = [
+  { id: "detect", command: "doctor", rows: workspaces },
+  {
+    id: "suggest",
+    command: "--dry-run",
+    rows: ranking.map(([tier, ...items]) => [
+      tier,
+      items.length + " · " + items[0] + (items.length > 1 ? " …" : ""),
+    ]),
+  },
+  { id: "audit", command: "audit", rows: installed.map(({ name }) => [name, "✓ matches lock"]) },
+  {
+    id: "context",
+    command: "context",
+    rows: [
+      ["Descriptions", tokens(sampleProject.context.description)],
+      ["Full SKILL.md files", tokens(fullSize)],
+      ["Largest file", `${largest.name} · ${tokens(largest.instructions)}`],
+    ],
+  },
+];
+const svg = projectMapSvg(sampleProject);
+---
+<figure class="demo" aria-label="Interactive example from the local dashboard">
+  <figcaption>
+    <span><span class="led"></span> ~/storefront</span>
+    <span>Sample project</span>
+  </figcaption>
+  <div class="map" set:html={svg}></div>
+  <div class="readout" aria-live="polite" aria-atomic="true">
+    {panels.map(({id,command,rows}, index) => (
+      <div data-panel={id} hidden={index !== 0}>
+        <code><span>$</span> autoskills {command}</code>
+        <dl>{rows.map(([key,value]) => <div><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
+      </div>
+    ))}
+  </div>
+</figure>
+<script>
+  const stations = document.querySelectorAll<SVGGElement>(".demo .station");
+  function select(station: SVGGElement) {
+    for (const other of stations) other.setAttribute("aria-pressed", String(other === station));
+    for (const panel of document.querySelectorAll<HTMLElement>(".demo [data-panel]")) {
+      panel.hidden = panel.dataset.panel !== station.dataset.step;
+    }
+  }
+  for (const station of stations) {
+    station.addEventListener("click", () => select(station));
+    station.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        select(station);
+      }
+    });
+  }
+  select(stations[0]);
+</script>
+<style>
+  .demo {
+    font-size: 12px;
+  }
+  figcaption,
+  figcaption > span {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+  }
+  figcaption {
+    justify-content: space-between;
+    padding: 14px 21px;
+    border-bottom: 1px solid var(--rule);
+    color: #e7efef;
+  }
+  figcaption > span:last-child {
+    color: var(--muted);
+    font-size: 11px;
+  }
+  .led {
+    width: 7px;
+    height: 7px;
+    background: var(--cyan);
+    border-radius: 50%;
+    box-shadow: 0 0 9px #66e4be80;
+  }
+  .map {
+    background:
+      radial-gradient(ellipse at 50% 40%, #16272b88, transparent 70%),
+      radial-gradient(#30373c88 0.7px, transparent 0.9px) center / 15px 15px;
+    padding: 0 0 12px;
+  }
+  .map :global(svg) {
+    display: block;
+    width: 100%;
+  }
+  .map :global(.station) {
+    cursor: pointer;
+    outline: none;
+  }
+  .map :global(.tower) {
+    transition: transform 0.23s ease;
+  }
+  .map :global(.station text) {
+    font-size: 16px;
+    font-weight: 550;
+  }
+  .map :global(.station:is(:hover, :focus-visible, [aria-pressed="true"]) .tower) {
+    transform: translateY(-7px);
+    filter: drop-shadow(0 6px 12px color-mix(in srgb, var(--accent) 25%, transparent));
+  }
+  .map :global(.station:is(:focus-visible, [aria-pressed="true"]) text) {
+    text-decoration: underline;
+    text-underline-offset: 5px;
+  }
+  .map :global(.station:focus-visible .tower) {
+    outline: 2px solid white;
+    outline-offset: 3px;
+  }
+  .readout {
+    border-top: 1px solid var(--rule);
+    padding: 16px 21px 18px;
+    background: #0b0d0f;
+    font-size: clamp(11px, 1vw, 13px);
+  }
+  code {
+    color: white;
+  }
+  code span {
+    color: var(--cyan);
+  }
+  dl {
+    margin-top: 11px;
+    display: grid;
+    gap: 5px;
+    line-height: 1.55;
+  }
+  dl div {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  dt {
+    color: var(--muted);
+  }
+  dd {
+    text-align: right;
+    color: #e3e7ed;
+  }
+  @media (max-width: 540px) {
+    figcaption,
+    .readout {
+      padding: 12px 14px;
+    }
+    .map :global(.station text) {
+      font-size: 21px;
+    }
+    .readout {
+      min-height: 145px;
+    }
+    dd {
+      overflow-wrap: anywhere;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .map :global(.tower) {
+      transition: none;
+    }
+  }
+</style>

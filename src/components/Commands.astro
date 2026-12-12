@@ -1,0 +1,231 @@
+---
+import Command from "./Command.astro";
+import cliPkg from "../../packages/autoskills/package.json";
+
+const groups = [
+  {
+    label: "Discover",
+    commands: [
+      [
+        "--dry-run",
+        "Preview matches and review notes. Run without --dry-run to choose skills interactively.",
+      ],
+      ["--minimal", "Choose just the essential matches for your stack."],
+      ["--for testing", "Focus on testing, performance, accessibility, security or migration."],
+      [
+        "--workspace apps/store",
+        "Target one declared workspace. By default, suggestions are combined at the root.",
+      ],
+      [
+        "search react",
+        "Find skills by name, author or technology. Leave the query empty to browse them all.",
+      ],
+      [
+        "ui",
+        "Open your local dashboard to see the project map, inspect updates and manage skills.",
+      ],
+    ],
+  },
+  {
+    label: "Manage",
+    commands: [
+      [
+        "add accessibility seo",
+        "Choose specific skills from the registry, even when your stack didn’t suggest them.",
+      ],
+      [
+        "-a cursor claude-code",
+        "Install for selected agents. AutoSkills keeps the shared files in .agents/skills.",
+      ],
+      ["update --dry-run", "List changed files and missing skills without updating the project."],
+      [
+        "update astro --diff",
+        "Preview changed lines. AutoSkills may cache verified downloads and shorten large diffs.",
+      ],
+      [
+        "update astro",
+        "Update a managed skill or repair a missing copy. Omit the name to update all managed skills.",
+      ],
+      ["restore astro", "Recover the previous version from this machine’s cache after an update."],
+      [
+        "remove astro",
+        "Remove a managed skill and its associated agent links. Local edits are protected.",
+      ],
+    ],
+  },
+  {
+    label: "Inspect",
+    commands: [
+      [
+        "--version",
+        "Print the CLI version. Interactive runs can offer a newer release. Use --no-update-check to skip the prompt.",
+      ],
+      ["doctor", "Find missing skills, updates, local edits, broken links and possible overlaps."],
+      [
+        "audit",
+        "Check hashes against the lockfile. Inspect registry reviews, scripts, declared tools and possible external commands.",
+      ],
+      [
+        "context",
+        "Estimate tokens for descriptions and full instructions separately. Links to the same file count once.",
+      ],
+      [
+        "ui --no-open --port 4000",
+        "Start the local dashboard on a specific port without launching a browser.",
+      ],
+      [
+        "--help",
+        "See all options, including --verbose for installation details and --clear-cache to delete downloads and rollback copies.",
+      ],
+    ],
+  },
+  {
+    label: "Team & CI",
+    commands: [
+      [
+        "install --frozen-lockfile",
+        "Reproduce skills-lock.json without rewriting it. Commit the lockfile and pin your CLI version first.",
+      ],
+      [
+        "check --json",
+        "Exit with code 1 for missing recommendations, updates or integrity issues. Read the report as JSON.",
+      ],
+      [
+        "check --minimal",
+        "Check for missing essentials while still reporting updates and integrity issues.",
+      ],
+      [
+        "--yes",
+        "Apply recommended changes without prompting. This can include pending reviews. Inspect a dry run first.",
+      ],
+    ],
+  },
+];
+interface Props {
+  preview: boolean;
+}
+const { preview } = Astro.props;
+const setup =
+  'export AUTOSKILLS_CLI="$PWD/packages/autoskills/main.ts"\nautoskills() { node "$AUTOSKILLS_CLI" "$@"; }';
+---
+<section id="commands" class="section">
+  <div class="section-heading">
+    <h2>Command guide</h2>
+    <div class="filters" role="group" aria-label="Filter commands">
+      {groups.map(({label},i)=><button type="button" data-group={i} aria-pressed={i===0}>{label}</button>)}
+    </div>
+  </div>
+  {preview && <details id="preview">
+    <summary>Run the manager preview from source</summary>
+    <p>The published v{cliPkg.version} CLI supports stack detection and installation. To try the full manager with Node.js 24+, open the <a href="https://github.com/midudev/autoskills" class="underline">AutoSkills checkout</a> and run these two lines in Bash or Zsh.</p>
+    <div class="setup"><Command command={setup} /></div>
+    <p>Then switch to your project in the same terminal. Use <code>autoskills</code> to open the menu or copy a command below.</p>
+  </details>}
+  {groups.map(({label,commands},i) => (
+    <div data-commands={i}>
+      <h3>{label}</h3>
+      {commands.map(([args,description]) => (
+        <div class="entry">
+          <Command command={`${preview ? 'autoskills' : 'npx autoskills'} ${args}`} />
+          <p>{description}</p>
+        </div>
+      ))}
+    </div>
+  ))}
+</section>
+<script>
+  const preview = document.querySelector<HTMLDetailsElement>("#preview");
+  if (preview) {
+    if (location.hash === "#preview") preview.open = true;
+    document.querySelector('a[href="#preview"]')?.addEventListener("click", () => {
+      preview.open = true;
+    });
+  }
+  const filters = document.querySelectorAll<HTMLButtonElement>("[data-group]");
+  function display(index: string) {
+    for (const button of filters)
+      button.setAttribute("aria-pressed", String(button.dataset.group === index));
+    for (const list of document.querySelectorAll<HTMLElement>("[data-commands]"))
+      list.hidden = list.dataset.commands !== index;
+  }
+  for (const button of filters)
+    button.addEventListener("click", () => display(button.dataset.group!));
+  display("0");
+  document.getElementById("commands")?.classList.add("interactive");
+</script>
+<style>
+  .filters {
+    display: none;
+    align-items: center;
+    gap: 6px 20px;
+    flex-wrap: wrap;
+    margin: -10px 0 20px;
+  }
+  .interactive .filters {
+    display: flex;
+  }
+  .interactive h3 {
+    display: none;
+  }
+  .filters button {
+    font-size: 13px;
+    padding: 6px 0;
+    color: var(--muted);
+  }
+  .filters button:hover {
+    color: white;
+  }
+  .filters button[aria-pressed="true"] {
+    box-shadow: 0 1px var(--cyan);
+    color: var(--cyan);
+  }
+  details {
+    color: #a1a1aa;
+    font-size: 13px;
+    margin: 0 0 22px;
+  }
+  summary {
+    cursor: pointer;
+    color: #e5c28a;
+    width: fit-content;
+  }
+  details p {
+    margin-top: 1em;
+  }
+  .setup {
+    margin-top: 1em;
+  }
+  .setup :global(code) {
+    white-space: pre-wrap;
+  }
+  .entry {
+    padding: 10px 0 14px;
+    border-top: 1px solid var(--rule);
+  }
+  .entry p {
+    font-size: 13px;
+    max-width: 68ch;
+    text-wrap: pretty;
+  }
+  @media (max-width: 430px) {
+    .filters {
+      justify-content: space-between;
+      gap: 4px;
+      margin-bottom: 16px;
+    }
+    .filters button {
+      font-size: 12px;
+      padding-block: 10px;
+    }
+    summary {
+      font-size: 12px;
+      padding-block: 5px;
+    }
+    details {
+      margin-bottom: 14px;
+    }
+    .entry {
+      padding-top: 6px;
+    }
+  }
+</style>

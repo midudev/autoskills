@@ -1,0 +1,105 @@
+---
+interface Props {
+  command: string;
+  primary?: boolean;
+}
+const { command, primary } = Astro.props;
+---
+<button type="button" class:list={['command', {primary}]} aria-label={`Copy ${command}`} data-copy={command}>
+  <span aria-hidden="true">$</span>
+  <code>{command}</code>
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+    <g class="copy"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h1"/></g>
+    <path class="check" d="m4 12 5 5L20 6"/>
+  </svg>
+</button>
+<script>
+  const feedback = document.getElementById("copy-feedback")!;
+  let timer: ReturnType<typeof setTimeout>;
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-copy]")) {
+    button.addEventListener("click", async () => {
+      clearTimeout(timer);
+      document.querySelector(".copied")?.classList.remove("copied");
+      try {
+        await navigator.clipboard.writeText(button.dataset.copy!);
+        feedback.textContent = "Command copied";
+        button.classList.add("copied");
+      } catch {
+        const range = document.createRange();
+        range.selectNodeContents(button.querySelector("code")!);
+        window.getSelection()?.removeAllRanges();
+        window.getSelection()?.addRange(range);
+        feedback.textContent = "Command selected. Copy it manually.";
+      }
+      timer = setTimeout(() => {
+        feedback.textContent = "";
+        button.classList.remove("copied");
+      }, 2000);
+    });
+  }
+</script>
+<style>
+  .command {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    max-width: 100%;
+    min-height: 32px;
+    text-align: left;
+    color: var(--cyan);
+    font-size: 13px;
+  }
+  .command:hover {
+    color: #a5f3fc;
+  }
+  .command span,
+  .command svg {
+    color: var(--muted);
+  }
+  .command code {
+    overflow-wrap: anywhere;
+  }
+  .command svg {
+    flex: none;
+    width: 14px;
+  }
+  .check,
+  .copied .copy {
+    display: none;
+  }
+  .copied .check {
+    display: block;
+    stroke: #34d399;
+  }
+  .primary {
+    background: #18181bcc;
+    border: 1px solid var(--rule);
+    padding: 12px 16px;
+    color: #f4f4f5;
+    font-size: 14px;
+  }
+  .primary svg {
+    margin-left: 20px;
+  }
+  .primary:hover {
+    border-color: #52525b;
+  }
+  @media (max-width: 560px) {
+    .primary {
+      width: 100%;
+      max-width: 380px;
+    }
+    .primary svg {
+      margin-left: auto;
+    }
+    .command {
+      min-height: 40px;
+    }
+  }
+  @media (max-width: 380px) {
+    .primary {
+      font-size: 13px;
+      padding: 10px 12px;
+    }
+  }
+</style>
