@@ -30,3 +30,6 @@ skills-lock.json
 
 # wrangler local state
 .wrangler/
+
+# cf (Cloudflare CLI) build output and local state
+.cloudflare/

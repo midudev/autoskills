@@ -6,7 +6,7 @@
     "dev": "astro dev",
     "build": "astro build",
     "preview": "astro preview",
-    "deploy": "astro build && wrangler deploy",
+    "deploy": "astro build && cf deploy dist",
     "astro": "astro",
     "og": "node scripts/generate-og.mjs",
     "lint": "oxlint",
@@ -22,6 +22,7 @@
     "tailwindcss": "4.3.5"
   },
   "devDependencies": {
+    "cf": "1.0.0",
     "oxfmt": "0.81.0",
     "oxlint": "1.96.0",
     "wrangler": "4.171.0"
