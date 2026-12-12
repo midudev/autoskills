@@ -172,7 +172,8 @@ function dotNetLayoutCandidatePaths(projectDir: string): string[] {
           lower.endsWith(".slnx") ||
           lower.endsWith(".csproj") ||
           lower.endsWith(".fsproj") ||
-          lower.endsWith(".vbproj")
+          lower.endsWith(".vbproj") ||
+          lower === "directory.build.props"
         ) {
           add(join(dir, e.name));
         }
@@ -483,7 +484,18 @@ function detectTechnologiesInDir(
         for (const filePath of paths) {
           const content = cachedRead(filePath);
           if (content === null) continue;
-          if (patterns.some((p) => content.includes(p))) {
+          const searchable = cfg.scanDotNetLayout
+            ? content
+                .replace(/<!--[\s\S]*?-->/g, "")
+                // Ignore literal false conditions without evaluating MSBuild expressions.
+                .replace(
+                  /<(PropertyGroup|ItemGroup|UseWindowsForms|Reference)(?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s+Condition\s*=\s*(?:"\s*false\s*"|'\s*false\s*')(?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s*(?:\/>|>[\s\S]*?<\/\1\s*>)/gi,
+                  "",
+                )
+            : content;
+          if (
+            patterns.some((p) => (typeof p === "string" ? content.includes(p) : p.test(searchable)))
+          ) {
             found = true;
             break;
           }

@@ -92,6 +92,14 @@ If `claude-code` is auto-detected or passed with `-a`, `autoskills` writes a `CL
 | Blazor               | `.csproj` with `Microsoft.NET.Sdk.BlazorWebAssembly` or `Microsoft.AspNetCore.Components`                                                         |
 | ASP.NET Minimal API  | `.csproj` with `Microsoft.AspNetCore.OpenApi` or `Swashbuckle.AspNetCore`                                                                         |
 
+### Windows Desktop
+
+| Technology    | Detected from                                                                                                               |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Windows Forms | `UseWindowsForms=true` or a `System.Windows.Forms` reference in `.csproj`, `.vbproj`, `.fsproj`, or `Directory.Build.props` |
+
+Windows Forms detection uses the existing .NET directory scan (root and up to four nested directory levels, excluding hidden and generated directories). It ignores literal false conditions on Windows Forms properties, assembly references, and their property or item groups. It does not evaluate arbitrary MSBuild conditions or follow imports of custom `.props` or `.targets` files, including `Directory.Build.targets`.
+
 ### Styling & UI
 
 | Technology   | Detected from                                             |
