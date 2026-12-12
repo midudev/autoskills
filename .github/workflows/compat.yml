@@ -1,9 +1,8 @@
 name: Compatibility
 
 on:
-  workflow_run:
-    workflows: [CLI]
-    types: [completed]
+  # Keep PR code in the caller's pull_request context.
+  workflow_call:
 
 permissions:
   contents: read
@@ -11,7 +10,6 @@ permissions:
 jobs:
   compat:
     name: Node ${{ matrix.node-version }} / ${{ matrix.os }}
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -19,18 +17,17 @@ jobs:
         node-version: [22]
         os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
-      # Pinned to v6: checkout v7 refuses fork PR code on workflow_run unless
-      # `allow-unsafe-pr-checkout: true` is set.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
 
       - uses: pnpm/action-setup@v6
 
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node-version }}
-          cache: "pnpm"
+          cache: ${{ github.event_name == 'push' && 'pnpm' || '' }}
+          package-manager-cache: false
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
