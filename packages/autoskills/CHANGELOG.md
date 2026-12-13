@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.5.0](https://github.com/midudev/autoskills/releases/tag/v0.5.0) (2026-12-13)
+
+### Upgrading from 0.4.1
+
+- Use Node.js 24 or newer. Node.js 22 is no longer supported.
+- Review your automation with `npx autoskills --dry-run`. Unattended installs, updates and restores now stop before writing any skills if a selected bundle has a security warning or no matching review. This includes `--yes` and frozen installs.
+- After inspecting the selection, pass `--allow-warnings` to accept warnings or `--allow-pending` to accept unreviewed bundles for that command. A bundle pinned to an older hash may need the latter.
+
+### Project management
+
+- Review recommendations per workspace and inspect the project map with `npx autoskills ui`.
+- Use `doctor`, `audit`, `context` and `check --json` to inspect installed skills, integrity, context usage and project drift.
+- Preview changes with `update --diff`, restore a cached version with `restore` and reproduce a team setup with `install --frozen-lockfile`.
+- Detect Windows Forms in .NET projects and recommend the official `winforms-expert` skill.
+
+### Registry reviews
+
+- Corrected 74 entries that were marked approved in 0.4.1 despite a skipped review. Reviewed 73 against the same file hashes. The large `generating-sorbet` bundle remains pending.
+- New warnings cover `deploy-to-vercel` and `nodejs-express-server`. The CLI distinguishes informational notes from security warnings. The local dashboard requires confirmation for the exact bundle being installed when a review is pending or has warnings.
+
 ## [0.4.1](https://github.com/midudev/autoskills/releases/tag/v0.4.1) (2026-10-14)
 
 ### 🐛 Bug Fixes
