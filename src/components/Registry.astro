@@ -1,0 +1,427 @@
+---
+import {
+  SKILLS_MAP,
+  COMBO_SKILLS_MAP,
+  FRONTEND_BONUS_SKILLS,
+} from "../../packages/autoskills/skills-map.ts";
+import { skills } from "../../packages/autoskills/skills-registry/index.json";
+import { getIcon } from "../icons";
+
+const popularityOrder = [
+  "react",
+  "nextjs",
+  "typescript",
+  "node",
+  "python",
+  "tailwind",
+  "vue",
+  "vite",
+  "angular",
+  "java",
+  "springboot",
+  "go",
+  "rust",
+  "dotnet",
+  "csharp",
+  "aspnetcore",
+  "php",
+  "laravel",
+  "django",
+  "fastapi",
+  "flask",
+  "svelte",
+  "astro",
+  "nuxt",
+  "react-native",
+  "expo",
+  "flutter",
+  "dart",
+  "android",
+  "kotlin-multiplatform",
+  "swiftui",
+  "express",
+  "nestjs",
+  "shadcn",
+  "zod",
+  "react-hook-form",
+  "react-router",
+  "tanstack-start",
+  "prisma",
+  "drizzle",
+  "supabase",
+  "vitest",
+  "playwright",
+  "bun",
+  "ruby",
+  "rails",
+  "aws",
+  "azure",
+  "cloudflare",
+  "vercel-deploy",
+  "vercel-ai",
+  "terraform",
+  "stripe",
+  "clerk",
+  "better-auth",
+  "turborepo",
+  "electron",
+  "tauri",
+  "wordpress",
+  "pandas",
+  "numpy",
+  "pydantic",
+  "pytest",
+  "requests",
+  "scikit-learn",
+  "sqlalchemy",
+  "celery",
+  "hono",
+  "elysia",
+  "threejs",
+  "@react-three/fiber",
+  "gsap",
+  "pinia",
+  "neon",
+  "instantdb",
+  "remotion",
+  "chrome-extension",
+  "cloudflare-durable-objects",
+  "cloudflare-agents",
+  "cloudflare-ai",
+  "elevenlabs",
+  "fastmcp",
+  "oxlint",
+  "bash",
+  "aspnet-blazor",
+  "aspnet-minimal-api",
+  "rspec",
+  "sidekiq",
+  "rubocop",
+  "redis-ruby",
+  "postgres-ruby",
+  "sorbet",
+  "activeadmin",
+  "devise",
+];
+
+const rank = (id: string) => {
+  const i = popularityOrder.indexOf(id);
+  return i === -1 ? Infinity : i;
+};
+const technologies = [...SKILLS_MAP].sort((a, b) => rank(a.id) - rank(b.id));
+const sources = [
+  ...technologies,
+  ...COMBO_SKILLS_MAP,
+  { id: "frontend", name: "Web frontend", skills: FRONTEND_BONUS_SKILLS },
+];
+const entries = Object.entries(skills)
+  .map(([name, skill]) => {
+    const matches = sources.filter((item) => item.skills.includes(skill.skillPath));
+    const aliases = matches.flatMap(t => "requires" in t ? [t.id, ...t.requires] : [t.id]);
+    return { name, ...skill, matches, aliases, rank: matches.length ? sources.indexOf(matches[0]) : Infinity };
+  })
+  .sort((a, b) => a.rank - b.rank);
+const linked = new Set(entries.flatMap(entry => entry.aliases));
+const detectionOnly = technologies.filter(tech => !linked.has(tech.id));
+const states = ["approved", "pending", "flagged"];
+---
+<div>
+  <div class="search">
+      <input type="search" aria-label="Search skills, authors or technologies" placeholder="Skill, author or stack…" id="query" />
+      <select aria-label="Filter by registry review" id="review">
+        <option value="">All reviews</option>
+        {states.map(state=><option value={state}>{state[0].toUpperCase()+state.slice(1)} ({entries.filter(e=>e.review.status===state).length})</option>)}
+      </select>
+  </div>
+  <details class="reviews">
+    <summary>What do the review labels mean?</summary>
+    <p class="note">Reviews cover the registry version. Approved skills passed automated review. Flagged skills include notes to check before you install. Pending means the review was skipped or unavailable. Select a skill to read its instructions.</p>
+  </details>
+  <div class="results"><span id="matches" role="status">{entries.length} skills</span><button type="button" id="reset" hidden>Clear filters ×</button></div>
+  <ul id="skills">
+    {entries.map(({ name, matches, aliases, source, skillPath, review }) => (
+      <li data-state={review.status} data-aliases={aliases.join(' ')}>
+        <div>
+          <a href={`https://github.com/midudev/autoskills/blob/main/packages/autoskills/skills-registry/${name}/SKILL.md`} target="_blank" rel="noopener noreferrer">
+            <strong>{name} <span aria-hidden="true">↗</span></strong>
+          </a>
+          <small><a href={`https://skills.sh/${skillPath}`} target="_blank" rel="noopener noreferrer" aria-label={`View ${name} by ${source} on skills.sh`}>{source}</a></small>
+        </div>
+        <div class="match">
+          {getIcon(matches[0]?.name ?? '') && <img src={getIcon(matches[0].name)} width="16" height="16" alt="" loading="lazy" decoding="async"/>}
+          <span>{matches.map(t=>t.name).join(' · ')}</span>
+        </div>
+        <span class="state">{review.status}</span>
+        {review.status === "flagged" && (
+          <details class="warning">
+            <summary>Review notes for {name}</summary>
+            <ul>{review.flags.map(flag => <li>{flag}</li>)}</ul>
+          </details>
+        )}
+      </li>
+    ))}
+  </ul>
+  <p id="empty" hidden>No matches. Try another skill, technology or author.</p>
+  <button type="button" id="more" hidden>Show all skills ↓</button>
+  <details class="technologies">
+    <summary>All {technologies.length} detected technologies</summary>
+    <p class="note">Some technologies only trigger skills when paired with another tool. Choose a technology to find its matches.</p>
+    <div class="tech-list">
+      {technologies.filter(tech => linked.has(tech.id)).map(tech => <button type="button" data-tech={tech.name} data-id={tech.id}>
+        {getIcon(tech.name) && <img src={getIcon(tech.name)} width="16" height="16" alt="" loading="lazy" decoding="async"/>}{tech.name}
+      </button>)}
+    </div>
+    {detectionOnly.length > 0 && (
+      <p class="note mt-5">AutoSkills also detects {detectionOnly.map(tech => tech.name).join(", ")}. These technologies have no matching skills in the current registry.</p>
+    )}
+  </details>
+</div>
+<script>
+  const input = document.querySelector<HTMLInputElement>("#query")!;
+  const select = document.querySelector<HTMLSelectElement>("#review")!;
+  const more = document.getElementById("more")!;
+  const reset = document.getElementById("reset")!;
+  const rows = [...document.querySelectorAll<HTMLElement>("#skills > li")].map((row) => ({
+    row,
+    text: `${row.firstElementChild?.textContent} ${row.querySelector(".match")?.textContent} ${row.dataset.aliases}`.toLowerCase(),
+  }));
+  const techIds = new Map(
+    [...document.querySelectorAll<HTMLButtonElement>(".tech-list button")].map(
+      button => [button.dataset.tech!.toLowerCase(), button.dataset.id!] as const,
+    ),
+  );
+  const limit = 8;
+  function filter(expanded = false) {
+    const query = input.value.toLowerCase().trim();
+    const technology = techIds.get(query);
+    const words = query.split(/\s+/);
+    let count = 0;
+    for (const { row, text } of rows) {
+      const match =
+        (!select.value || select.value === row.dataset.state) &&
+        (technology
+          ? row.dataset.aliases!.split(" ").includes(technology)
+          : words.every((word) => text.includes(word)));
+      if (match) count++;
+      row.hidden = !match || (!expanded && count > limit);
+    }
+    reset.hidden = !input.value && !select.value;
+    more.hidden = count <= limit;
+    more.textContent = expanded ? "Show fewer ↑" : "Show all " + count + " skills ↓";
+    more.setAttribute("aria-expanded", String(expanded));
+    document.getElementById("empty")!.hidden = count !== 0;
+    const total = count + (count === 1 ? " skill" : " skills");
+    document.getElementById("matches")!.textContent =
+      expanded || count <= limit ? total : `Showing ${limit} of ${total}`;
+  }
+  input.addEventListener("input", () => filter());
+  select.addEventListener("change", () => filter());
+  more.addEventListener("click", () => {
+    const expand = more.getAttribute("aria-expanded") !== "true";
+    filter(expand);
+    if (expand) {
+      document.querySelectorAll<HTMLAnchorElement>("#skills > li:not([hidden]) div > a")[limit]?.focus();
+    } else {
+      input.focus();
+    }
+  });
+  function findTechnology(value: string) {
+    input.value = value;
+    select.value = "";
+    filter();
+    document.getElementById("registry")!.scrollIntoView();
+    input.focus({ preventScroll: true });
+  }
+  reset.addEventListener("click", () => findTechnology(""));
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-tech]")) {
+    button.addEventListener("click", () => findTechnology(button.dataset.tech!));
+  }
+  filter();
+</script>
+<style>
+  .search {
+    margin-bottom: 6px;
+    display: flex;
+    gap: 10px;
+    max-width: 100%;
+  }
+  input,
+  select {
+    background: #18181b;
+    border: 1px solid #303034;
+
+    font-size: 13px;
+    padding: 12px;
+    color: #e4e6e8;
+  }
+  select {
+    cursor: pointer;
+  }
+  input {
+    min-width: 0;
+    flex: 1;
+  }
+  input::placeholder {
+    color: #9ba4ad;
+  }
+  .note,
+  #empty {
+    font: 13px/1.6 var(--font-mono);
+    max-width: 78ch;
+    color: var(--muted);
+  }
+  .reviews {
+    font-size: 12px;
+  }
+  .results {
+    align-items: center;
+    min-height: 32px;
+    margin-top: 14px;
+    display: flex;
+    justify-content: space-between;
+    font-size: 13px;
+    color: var(--cyan);
+    margin-bottom: 10px;
+  }
+  #skills > li:not([hidden]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 90px;
+    align-items: center;
+    gap: 12px;
+    border-top: 1px solid var(--rule);
+    padding: 15px 0;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  strong {
+    color: #f1f5f8;
+    font-size: 13px;
+    font-weight: 550;
+  }
+  strong span {
+    color: var(--muted);
+  }
+  a:hover strong,
+  a:hover strong span,
+  summary:hover,
+  .tech-list button:hover,
+  #more:hover {
+    color: var(--cyan);
+  }
+  small {
+    display: block;
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 3px;
+  }
+  .match,
+  .tech-list button {
+    display: flex;
+    gap: 9px;
+    align-items: center;
+    color: #cad2dc;
+  }
+  img {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    object-fit: contain;
+  }
+  .state {
+    justify-self: end;
+    color: var(--cyan);
+    font-size: 12px;
+  }
+  [data-state="pending"] .state {
+    color: #f8cc85;
+  }
+  [data-state="flagged"] .state {
+    color: #ff9eae;
+  }
+  .warning {
+    grid-column: 1 / -1;
+    color: #ffb6c1;
+  }
+  .warning ul {
+    padding-left: 1.3em;
+    list-style: disc;
+    color: #cdd5dc;
+    font: 12px/1.6 var(--font-mono);
+    max-width: 80ch;
+  }
+  .warning li {
+    margin-top: 6px;
+  }
+  #more {
+    padding: 14px;
+    width: 100%;
+    border: 1px solid var(--rule);
+
+    font-size: 13px;
+    margin-top: 10px;
+  }
+  .technologies {
+    margin-top: 28px;
+    font-size: 13px;
+  }
+  summary {
+    cursor: pointer;
+    padding: 7px 0;
+  }
+  .tech-list {
+    display: flex;
+    gap: 6px 24px;
+    flex-wrap: wrap;
+    margin-top: 16px;
+  }
+  .tech-list button {
+    font-size: 13px;
+    min-height: 36px;
+  }
+  @media (max-width: 700px), (min-width: 1024px) and (max-width: 1350px) {
+    #skills > li:not([hidden]) {
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 10px;
+    }
+    .match {
+      grid-row: 2;
+      font-size: 12px;
+    }
+    .state {
+      grid-column: 2;
+      grid-row: 1;
+      align-self: start;
+      padding-top: 3px;
+    }
+    .search {
+      margin-bottom: 16px;
+      flex-wrap: wrap;
+      width: 100%;
+    }
+    input {
+      flex: 1 1 175px;
+    }
+    select {
+      flex: 1;
+    }
+  }
+  @media (max-width: 560px) {
+    input,
+    select {
+      font-size: 16px;
+      padding: 10px;
+    }
+    input {
+      flex-basis: 100%;
+    }
+    .results {
+      font-size: 12px;
+    }
+    #reset {
+      padding-block: 8px;
+    }
+    .match {
+      grid-column: 1 / -1;
+    }
+  }
+</style>

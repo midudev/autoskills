@@ -32,6 +32,13 @@ describe("CLI", () => {
     ok(output.includes("--no-open"));
   });
 
+  it("prints the CLI version without a project scan or update prompt", () => {
+    const version = run(["--version"], tmp.path).trim();
+    ok(/^\d+\.\d+\.\d+/.test(version));
+    ok(JSON.parse(run(["-V", "--json"], tmp.path)).version === version);
+    ok(run(["doctor", "--no-update-check"], tmp.path).includes("Project"));
+  });
+
   it("shows help with -h", () => {
     const output = run(["-h"]);
     ok(output.includes("autoskills"));
@@ -241,7 +248,9 @@ describe("CLI", () => {
     });
 
     it("detects Cloudflare + Vite combo for vinext", () => {
-      writePackageJson(tmp.path, { devDependencies: { wrangler: "^3", vite: "^6" } });
+      writePackageJson(tmp.path, {
+        devDependencies: { wrangler: "^3", vite: "^6", next: "16.0.0" },
+      });
       const output = run(["--dry-run"], tmp.path);
       ok(output.includes("Cloudflare"));
       ok(output.includes("Vite"));

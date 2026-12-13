@@ -10,6 +10,8 @@ export default defineConfig({
     inlineStylesheets: "always",
   },
   vite: {
+    // public/_headers restricts executable scripts to same-origin files.
+    build: { assetsInlineLimit: 0 },
     plugins: [tailwindcss()],
   },
 });

@@ -17,13 +17,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: pnpm/action-setup@v6
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
-          cache: "pnpm"
+          node-version: 24
+          cache: ${{ github.event_name == 'push' && 'pnpm' || '' }}
+          package-manager-cache: false
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -40,18 +43,29 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: pnpm/action-setup@v6
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
-          cache: "pnpm"
+          node-version: 24
+          cache: ${{ github.event_name == 'push' && 'pnpm' || '' }}
+          package-manager-cache: false
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
         working-directory: packages/autoskills
 
+      - name: Build CLI and verify registry
+        run: pnpm run build && pnpm run validate:registry
+        working-directory: packages/autoskills
+
       - name: Run tests
         run: pnpm test
         working-directory: packages/autoskills
+
+  compat:
+    needs: test
+    uses: ./.github/workflows/compat.yml

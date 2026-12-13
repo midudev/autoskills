@@ -2,18 +2,22 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  lstatSync,
+  mkdtempSync,
+  renameSync,
+  readlinkSync,
   readFileSync,
   readdirSync,
   rmSync,
-  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 
+import { checkDrawer, inspectBundle, readLock, saveLock } from "./integrity.ts";
 import { parseSkillPath } from "./lib.ts";
 import type { SkillEntry } from "./lib.ts";
 import { AGENT_FOLDER_MAP } from "./skills-map.ts";
@@ -32,7 +36,7 @@ export interface RegistryEntry {
   sha256: Record<string, string>;
   bundleHash: string;
   review: {
-    status: "approved" | "flagged";
+    status: "approved" | "flagged" | "pending";
     flags: string[];
     summary: string;
     model: string;
@@ -40,7 +44,7 @@ export interface RegistryEntry {
     reviewedAt: string;
   };
   securityCheck?: {
-    status: "ok" | "info" | "warning";
+    status: "ok" | "info" | "warning" | "pending";
     findings: string[];
     summary: string;
     checkedAt: string;
@@ -156,12 +160,15 @@ export interface InstallResult {
 
 export interface InstallSecurityCheck {
   name: string;
-  status: "ok" | "info" | "warning";
+  status: "ok" | "info" | "warning" | "pending";
   summary: string;
   findings: string[];
 }
 
 interface InstallOptions {
+  frozen?: boolean;
+  restore?: boolean;
+  quiet?: boolean;
   projectDir?: string;
   registryDir?: string;
   registryBaseUrl?: string;
@@ -220,6 +227,19 @@ function getCacheRegistryDir(entry: RegistryEntry): string {
 }
 
 function securityCheckForEntry(skillName: string, entry: RegistryEntry): InstallSecurityCheck {
+  if (
+    !entry.review ||
+    entry.review.status === "pending" ||
+    entry.review.model === "none" ||
+    entry.review.summary?.includes("review skipped")
+  ) {
+    return {
+      name: skillName,
+      status: "pending",
+      summary: "AI review pending. Integrity checks still apply.",
+      findings: [],
+    };
+  }
   if (entry.securityCheck) {
     return {
       name: skillName,
@@ -374,70 +394,30 @@ async function downloadRegistryEntry(
   opts.onTrace?.(`wrote downloaded bundle to ${destDir}`);
 }
 
-function copyRegistryEntryFromLocal(
-  skillName: string,
-  entry: RegistryEntry,
-  destDir: string,
-  opts: InstallOptions,
-): boolean {
-  const registryDir = getInstallRegistryDir(opts);
-  opts.onTrace?.(`checking local registry: ${join(registryDir, skillName)}`);
-  const verdict = verifyRegistryEntry(skillName, entry, registryDir);
-  if (!verdict.ok) {
-    opts.onTrace?.(`local registry miss: ${verdict.reason}`);
-    return false;
+export async function resolveBundle(name: string, entry: RegistryEntry, opts: InstallOptions = {}) {
+  for (const root of [getInstallRegistryDir(opts), getCacheRegistryDir(entry)]) {
+    const dir = join(root, name);
+    if (verifyRegistryEntry(name, entry, root).ok) {
+      opts.onTrace?.("verified bundle: " + dir);
+      return dir;
+    }
   }
-
-  rmSync(destDir, { recursive: true, force: true });
-  copyDir(join(registryDir, skillName), destDir);
-  opts.onTrace?.(`copied from local registry: ${join(registryDir, skillName)}`);
-  return true;
+  const dest = join(getCacheRegistryDir(entry), name);
+  await downloadRegistryEntry(name, entry, dest, opts);
+  return dest;
 }
 
-function copyRegistryEntryFromCache(
-  skillName: string,
-  entry: RegistryEntry,
-  destDir: string,
-  opts: InstallOptions,
-): boolean {
-  const registryDir = getCacheRegistryDir(entry);
-  opts.onTrace?.(`checking download cache: ${join(registryDir, skillName)}`);
-  const verdict = verifyRegistryEntry(skillName, entry, registryDir);
-  if (!verdict.ok) {
-    opts.onTrace?.(`cache miss: ${verdict.reason}`);
-    return false;
-  }
-
-  rmSync(destDir, { recursive: true, force: true });
-  copyDir(join(registryDir, skillName), destDir);
-  opts.onTrace?.(`copied from download cache: ${join(registryDir, skillName)}`);
-  return true;
+export function cachedBundle(name: string, hash: string) {
+  if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error("Invalid locked bundle hash");
+  return join(getAutoskillsCacheDir(), hash, name);
 }
 
-async function downloadRegistryEntryToCache(
-  skillName: string,
-  entry: RegistryEntry,
-  opts: InstallOptions,
-): Promise<string> {
-  const registryDir = getCacheRegistryDir(entry);
-  const skillDir = join(registryDir, skillName);
-  opts.onTrace?.(`downloading to cache: ${skillDir}`);
-  await downloadRegistryEntry(skillName, entry, skillDir, opts);
-  return skillDir;
-}
-
-function ensureSymlinkTo(target: string, linkPath: string): void {
-  mkdirSync(dirname(linkPath), { recursive: true });
-  try {
-    const st = statSync(linkPath);
-    if (st) rmSync(linkPath, { recursive: true, force: true });
-  } catch {}
-  const rel = relPathFromTo(dirname(linkPath), target);
-  try {
-    symlinkSync(rel, linkPath, "dir");
-  } catch {
-    copyDir(target, linkPath);
-  }
+function rememberBundle(name: string, hash: string, dir: string) {
+  const dest = cachedBundle(name, hash);
+  if (inspectBundle(dest)?.hash === hash) return;
+  rmSync(dest, { recursive: true, force: true });
+  copyDir(dir, dest);
+  if (inspectBundle(dest)?.hash !== hash) throw new Error("Could not verify backup");
 }
 
 function copyDir(src: string, dest: string): void {
@@ -460,37 +440,13 @@ export function agentFolderFor(agent: string): string | null {
   return null;
 }
 
-function updateSkillsLock(projectDir: string, skillName: string, entry: RegistryEntry): void {
-  const lockPath = join(projectDir, "skills-lock.json");
-  let lock: { version: number; skills: Record<string, unknown> };
-  try {
-    lock = JSON.parse(readFileSync(lockPath, "utf-8"));
-    if (!lock || typeof lock !== "object" || !lock.skills) {
-      lock = { version: 1, skills: {} };
-    }
-  } catch {
-    lock = { version: 1, skills: {} };
-  }
-  lock.skills[skillName] = {
-    source: entry.source,
-    sourceType: "autoskills-registry",
-    computedHash: entry.bundleHash,
-  };
-  const sortedSkills: Record<string, unknown> = {};
-  for (const k of Object.keys(lock.skills).sort()) {
-    sortedSkills[k] = lock.skills[k];
-  }
-  lock.skills = sortedSkills;
-  writeFileSync(lockPath, JSON.stringify(lock, null, 2) + "\n");
-}
-
 export async function installSkill(
   skillPath: string,
   agents: string[] = [],
   opts: InstallOptions = {},
 ): Promise<InstallResult> {
   const projectDir = opts.projectDir || process.cwd();
-  const command = `autoskills install ${skillPath}`;
+  const command = `autoskills add ${skillPath}`;
 
   const fail = (msg: string): InstallResult => ({
     success: false,
@@ -511,72 +467,130 @@ export async function installSkill(
     );
   }
 
-  const entry = registry.skills[skillName];
-  if (!entry) {
-    return fail(`skill '${skillName}' not found in registry (unaudited).`);
-  }
-  const securityCheck = securityCheckForEntry(skillName, entry);
-  opts.onTrace?.(`registry source: ${entry.source} @ ${entry.commitSha}`);
-
-  const canonicalDir = join(projectDir, ".agents", "skills", skillName);
-  try {
-    const installedVerdict = verifyRegistryEntry(
-      skillName,
-      entry,
-      join(projectDir, ".agents", "skills"),
+  const entry = Object.hasOwn(registry.skills, skillName) ? registry.skills[skillName] : null;
+  if (!entry || entry.skillPath !== skillPath)
+    return fail("skill '" + skillName + "' not found in registry (unaudited).");
+  if (entry.files.some((f) => isDisallowedSkillFile(f)))
+    return fail(
+      "refusing to download disallowed skill archive: " +
+        entry.files.find((f) => isDisallowedSkillFile(f)),
     );
-    if (installedVerdict.ok) {
-      opts.onTrace?.(`already installed and verified: ${canonicalDir}`);
-    } else {
-      opts.onTrace?.(`installed copy needs refresh: ${installedVerdict.reason}`);
-    }
-    if (
-      !installedVerdict.ok &&
-      !copyRegistryEntryFromLocal(skillName, entry, canonicalDir, opts) &&
-      !copyRegistryEntryFromCache(skillName, entry, canonicalDir, opts)
-    ) {
-      const cachedSkillDir = await downloadRegistryEntryToCache(skillName, entry, opts);
-      rmSync(canonicalDir, { recursive: true, force: true });
-      copyDir(cachedSkillDir, canonicalDir);
-      opts.onTrace?.(`copied downloaded bundle into ${canonicalDir}`);
-    }
-  } catch (err) {
-    return fail(`download failed: ${(err as Error).message}`);
-  }
-
-  const uniqueFolders = new Set<string>();
-  for (const agent of agents) {
-    if (agent === "universal") continue;
-    const folder = agentFolderFor(agent);
-    if (folder) uniqueFolders.add(folder);
-  }
-
-  const symlinkErrors: string[] = [];
-  for (const folder of uniqueFolders) {
-    const linkPath = join(projectDir, folder, "skills", skillName);
-    try {
-      ensureSymlinkTo(canonicalDir, linkPath);
-      opts.onTrace?.(`linked ${linkPath} -> ${canonicalDir}`);
-    } catch (err) {
-      symlinkErrors.push(`${folder}: ${(err as Error).message}`);
-    }
-  }
-
+  const canonicalDir = join(projectDir, ".agents", "skills", skillName);
+  let securityCheck: InstallSecurityCheck | undefined;
   try {
-    updateSkillsLock(projectDir, skillName, entry);
-    opts.onTrace?.(`updated lockfile: ${join(projectDir, "skills-lock.json")}`);
-  } catch (err) {
-    return fail(`lockfile update failed: ${(err as Error).message}`);
-  }
+    checkDrawer(projectDir, ".agents");
+    const lock = readLock(projectDir);
+    const old = lock?.skills[skillName];
+    const current = inspectBundle(canonicalDir);
+    if (old && (old.sourceType !== "autoskills-registry" || old.source !== entry.source))
+      throw new Error("Different source. Existing skill protected.");
+    if (current && current.hash !== (old?.computedHash ?? entry.bundleHash))
+      throw new Error("Local changes protected");
+    const target = opts.restore
+      ? old?.previousHash
+      : opts.frozen
+        ? old?.computedHash
+        : entry.bundleHash;
+    if (!target) throw new Error("No locked version available");
+    securityCheck =
+      target === entry.bundleHash ? securityCheckForEntry(skillName, entry) : undefined;
+    opts.onTrace?.("target bundle: " + target);
+    const replace = current?.hash !== target;
+    let source = canonicalDir;
+    if (replace) {
+      source =
+        target === entry.bundleHash
+          ? await resolveBundle(skillName, entry, opts)
+          : cachedBundle(skillName, target);
+      if (target !== entry.bundleHash && inspectBundle(source)?.hash !== target)
+        throw new Error(
+          "Locked version unavailable. Use the matching autoskills version or restore its cache.",
+        );
+    }
 
-  if (symlinkErrors.length > 0) {
-    return {
-      success: false,
-      output: symlinkErrors.join("\n"),
-      stderr: symlinkErrors.join("\n"),
-      exitCode: 1,
-      command,
-    };
+    // Re-read after downloads. Concurrent workers can have committed other skills.
+    checkDrawer(projectDir, ".agents");
+    const latest = readLock(projectDir) ?? { version: 1, skills: {} };
+    if (
+      JSON.stringify(latest.skills[skillName]) !== JSON.stringify(old) ||
+      inspectBundle(canonicalDir)?.hash !== current?.hash
+    )
+      throw new Error("Skill changed during installation");
+    const links: string[] = [];
+    for (const [folder, agent] of Object.entries(AGENT_FOLDER_MAP)) {
+      const requested = agents.includes(agent);
+      const path = join(projectDir, folder, "skills", skillName);
+      if (!requested && !old) continue;
+      if (!requested && !lstatSync(path, { throwIfNoEntry: false })) continue;
+      checkDrawer(projectDir, folder);
+      const stat = lstatSync(path, { throwIfNoEntry: false });
+      if (
+        stat?.isSymbolicLink() &&
+        resolve(dirname(path), readlinkSync(path)) === resolve(canonicalDir)
+      )
+        continue;
+      if (stat && (!old || !stat.isDirectory() || inspectBundle(path)?.hash !== old.computedHash)) {
+        if (requested) throw new Error("Existing agent skill protected: " + path);
+        continue;
+      }
+      if (requested || stat) links.push(path);
+    }
+
+    if (current && replace) rememberBundle(skillName, current.hash, canonicalDir);
+    mkdirSync(dirname(canonicalDir), { recursive: true });
+    const temp = mkdtempSync(join(dirname(canonicalDir), ".autoskills-"));
+    const undo: (() => void)[] = [];
+    try {
+      if (replace) {
+        const staged = join(temp, "new");
+        if (target === entry.bundleHash) {
+          // Only stage files covered by the manifest, even on a local checkout.
+          for (const rel of entry.files) {
+            const file = normalizeRegistryRelPath(rel);
+            const dest = join(staged, file);
+            mkdirSync(dirname(dest), { recursive: true });
+            copyFileSync(join(source, file), dest);
+          }
+        } else copyDir(source, staged);
+        if (inspectBundle(staged)?.hash !== target) throw new Error("Staged bundle hash mismatch");
+        if (current) {
+          renameSync(canonicalDir, join(temp, "old"));
+          undo.push(() => renameSync(join(temp, "old"), canonicalDir));
+        }
+        renameSync(staged, canonicalDir);
+        undo.push(() => rmSync(canonicalDir, { recursive: true, force: true }));
+      }
+      for (const [i, path] of links.entries()) {
+        mkdirSync(dirname(path), { recursive: true });
+        if (existsSync(path)) {
+          const backup = join(temp, String(i));
+          renameSync(path, backup);
+          undo.push(() => renameSync(backup, path));
+        }
+        undo.push(() => rmSync(path, { recursive: true, force: true }));
+        try {
+          symlinkSync(relPathFromTo(dirname(path), canonicalDir), path, "dir");
+        } catch {
+          copyDir(canonicalDir, path);
+        }
+      }
+      if (!opts.frozen && old?.computedHash !== target) {
+        latest.skills[skillName] = {
+          source: entry.source,
+          sourceType: "autoskills-registry",
+          computedHash: target,
+          ...(current && replace ? { previousHash: current.hash } : {}),
+        };
+        saveLock(projectDir, latest);
+      }
+    } catch (error) {
+      for (const rollback of undo.reverse()) rollback();
+      rmSync(temp, { recursive: true, force: true });
+      throw error;
+    }
+    rmSync(temp, { recursive: true, force: true });
+  } catch (err) {
+    return fail((err as Error).message);
   }
 
   return {
@@ -618,7 +632,7 @@ export async function installAll(
   opts: InstallOptions = {},
 ): Promise<InstallAllResult> {
   if (opts.verbose) return installAllVerbose(skills, agents, opts);
-  if (!process.stdout.isTTY) return installAllSimple(skills, agents, opts);
+  if (opts.quiet || !process.stdout.isTTY) return installAllSimple(skills, agents, opts);
 
   const CONCURRENCY = 6;
   const sorted = sortByRepo(skills);
@@ -773,11 +787,11 @@ async function installAllSimple(
       const result = await installSkill(skill, agents, opts);
 
       if (result.success) {
-        log(green(`   ✔ ${skill}`));
+        if (!opts.quiet) log(green(`   ✔ ${skill}`));
         installed++;
         if (result.securityCheck) securityChecks.push(result.securityCheck);
       } else {
-        log(red(`   ✘ ${skill}`) + dim(" — failed"));
+        if (!opts.quiet) log(red(`   ✘ ${skill}`) + dim(" — failed"));
         errors.push({
           name: skill,
           output: result.output,

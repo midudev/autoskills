@@ -1,230 +1,98 @@
 <!doctype html>
-<html>
+<html lang="en">
   <head>
     <meta charset="utf-8" />
+    <title>AutoSkills</title>
     <style>
       @font-face {
-        font-family: "Geist Mono";
-        src: url("../public/fonts/GeistMono-Variable.woff2") format("woff2");
+        font-family: Geist;
+        src: url("data:font/woff2;base64,FONT_DATA") format("woff2");
         font-weight: 100 900;
-        font-style: normal;
       }
-
-      * {
-        margin: 0;
-        padding: 0;
-        box-sizing: border-box;
-      }
-
       body {
         width: 1200px;
         height: 630px;
-        background: #09090b;
-        font-family: "Geist Mono", "SF Mono", "Fira Code", monospace;
+        margin: 0;
         overflow: hidden;
-        position: relative;
+        color: #a1a1aa;
+        background: radial-gradient(ellipse at 50% 20%, #22d3ee0a, transparent 60%), #09090b;
+        font:
+          20px/1.45 Geist,
+          monospace;
         display: flex;
         flex-direction: column;
         align-items: center;
       }
-
-      .glow {
-        position: absolute;
-        inset: 0;
-        background: radial-gradient(
-          ellipse at 50% 20%,
-          rgba(34, 211, 238, 0.04) 0%,
-          transparent 60%
-        );
-        pointer-events: none;
+      pre {
+        color: #f4f4f5;
+        font:
+          18px/1 Geist,
+          monospace;
+        margin: 42px auto 14px;
       }
-
-      .logo {
-        font-size: 17px;
-        line-height: 1.13;
-        color: #e4e4e7;
-        white-space: pre;
-        text-align: center;
-        margin-top: 48px;
-        margin-bottom: 12px;
-        z-index: 1;
-      }
-
-      .command-line {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        margin-bottom: 28px;
-        z-index: 1;
-      }
-
-      .dollar {
-        color: #52525b;
-        font-size: 14px;
-      }
-      .command {
-        color: #22d3ee;
-        font-size: 14px;
-        font-weight: 500;
-      }
-
-      /* Terminal */
-      .terminal {
-        width: 720px;
-        border: 1px solid #27272a;
-        background: #0a0a0b;
+      main {
+        margin-top: 26px;
+        width: 790px;
+        background: #09090b;
+        border: 1px solid #303034;
         border-radius: 10px;
-        overflow: hidden;
-        box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
-        z-index: 1;
+        box-shadow: 0 25px 50px #0005;
       }
-
-      .terminal-header {
+      header {
+        border-bottom: 1px solid #27272a;
         display: flex;
-        align-items: center;
-        gap: 6px;
-        padding: 9px 14px;
-        border-bottom: 1px solid #1c1c1e;
-        background: #111113;
-      }
-
-      .dot {
-        width: 9px;
-        height: 9px;
-        border-radius: 50%;
-        background: #27272a;
-      }
-
-      .terminal-body {
+        gap: 8px;
         padding: 14px 18px;
-        font-size: 11px;
-        line-height: 1.6;
       }
-
-      .terminal-body p {
+      i {
+        width: 12px;
+        height: 12px;
+        background: #303034;
+        border-radius: 50%;
+      }
+      section {
+        padding: 17px 32px;
+      }
+      p {
+        display: flex;
+        justify-content: space-between;
         margin: 0;
-        white-space: pre;
       }
-
-      .z1 {
-        color: #e4e4e7;
-      }
-      .z4 {
-        color: #a1a1aa;
-      }
-      .z5 {
-        color: #71717a;
-      }
-      .z6 {
-        color: #52525b;
-      }
-      .z7 {
-        color: #3f3f46;
-      }
-      .cy {
-        color: #22d3ee;
-      }
-      .c3 {
-        color: #67e8f9;
-      }
-      .em {
-        color: #34d399;
-      }
-      .wh {
+      h1 {
+        margin: 14px 0 4px;
+        font-size: 20px;
+        font-weight: 500;
         color: #f4f4f5;
       }
-      .gn {
-        color: #22c55e;
+      b {
+        font-weight: 400;
+        color: #67e8f9;
       }
-      .bold {
-        font-weight: 600;
-      }
-
-      .fade {
-        position: absolute;
-        bottom: 0;
-        left: 0;
-        right: 0;
-        height: 80px;
-        background: linear-gradient(to bottom, transparent, #09090b);
-        z-index: 2;
-        pointer-events: none;
+      em {
+        font-style: normal;
+        color: #34d399;
       }
     </style>
   </head>
   <body>
-    <div class="glow"></div>
-
-    <div class="logo">
-      █████╗ ██╗ ██╗████████╗ ██████╗ ███████╗██╗ ██╗██╗██╗ ██╗ ███████╗ ██╔══██╗██║
-      ██║╚══██╔══╝██╔═══██╗██╔════╝██║ ██╔╝██║██║ ██║ ██╔════╝ ███████║██║ ██║ ██║ ██║
-      ██║███████╗█████╔╝ ██║██║ ██║ ███████╗ ██╔══██║██║ ██║ ██║ ██║ ██║╚════██║██╔═██╗ ██║██║ ██║
-      ╚════██║ ██║ ██║╚██████╔╝ ██║ ╚██████╔╝███████║██║ ██╗██║███████╗███████╗███████║ ╚═╝ ╚═╝
-      ╚═════╝ ╚═╝ ╚═════╝ ╚══════╝╚═╝ ╚═╝╚═╝╚══════╝╚══════╝╚══════╝
-    </div>
-
-    <div class="command-line">
-      <span class="dollar">$</span>
-      <span class="command">npx autoskills</span>
-    </div>
-
-    <div class="terminal">
-      <div class="terminal-header">
-        <span class="dot"></span>
-        <span class="dot"></span>
-        <span class="dot"></span>
-      </div>
-      <div class="terminal-body">
-        <p><span class="z6">$ </span><span class="z4">npx autoskills</span></p>
-        <p></p>
-        <p><span class="cy bold"> ╔═══════════════════════════════════════╗</span></p>
+    <pre>ASCII_LOGO</pre>
+    <div>Discover, review and manage AI agent skills for your project.</div>
+    <main>
+      <header><i></i><i></i><i></i></header>
+      <section>
+        <div>$ <b>npx autoskills --dry-run</b></div>
+        <h1><b>▸</b> Detected workspaces</h1>
         <p>
-          <span class="cy bold"> ║</span><span class="wh bold"> autoskills </span
-          ><span class="cy bold">║</span>
+          <span><em>✔</em> apps/docs</span><span>Astro</span>
         </p>
         <p>
-          <span class="cy bold"> ║</span><span class="z5"> Auto-install the best AI skills </span
-          ><span class="cy bold">║</span>
+          <span><em>✔</em> apps/store</span><span>React · Next.js · Tailwind CSS</span>
         </p>
-        <p>
-          <span class="cy bold"> ║</span><span class="z5"> for your project </span
-          ><span class="cy bold">║</span>
-        </p>
-        <p><span class="cy bold"> ╚═══════════════════════════════════════╝</span></p>
-        <p></p>
-        <p><span class="wh bold"> Detected technologies:</span></p>
-        <p></p>
-        <p><span class="em"> ✔ Next.js</span></p>
-        <p><span class="em"> ✔ React</span></p>
-        <p><span class="em"> ✔ Tailwind CSS</span></p>
-        <p><span class="em"> ✔ TypeScript</span></p>
-        <p><span class="em"> ✔ Supabase</span></p>
-        <p><span class="z6"> ● Astro </span><span class="z7">(no skills yet)</span></p>
-        <p></p>
-        <p>
-          <span class="wh bold"> Skills to install </span><span class="z6">(9)</span
-          ><span class="wh bold">:</span>
-        </p>
-        <p></p>
-        <p>
-          <span class="z6"> 1.</span> <span class="c3">vercel-react-best-practices</span>
-          <span class="z7">← React</span>
-        </p>
-        <p>
-          <span class="z6"> 2.</span> <span class="c3">vercel-composition-patterns</span>
-          <span class="z7">← React</span>
-        </p>
-        <p>
-          <span class="z6"> 3.</span> <span class="c3">next-best-practices</span>
-          <span class="z7">← Next.js</span>
-        </p>
-        <p>
-          <span class="z6"> 4.</span> <span class="c3">next-cache-components</span>
-          <span class="z7">← Next.js</span>
-        </p>
-      </div>
-    </div>
-
-    <div class="fade"></div>
+        <h1><b>▸</b> Recommended skills</h1>
+        <p><b>+ astro</b><span>review pending</span></p>
+        <p><b>+ react-best-practices</b><span>review pending</span></p>
+        <p><b>+ tailwind-css-patterns</b><span>review pending</span></p>
+      </section>
+    </main>
   </body>
 </html>

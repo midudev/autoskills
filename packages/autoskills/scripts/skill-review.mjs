@@ -164,7 +164,7 @@ export async function reviewSkill(skillPath, files, { skip = false } = {}) {
       warnings: [],
       summary: "review skipped (--no-review)",
       model: "none",
-      securityStatus: "ok",
+      securityStatus: "pending",
     };
   }
   // Reads ANTHROPIC_API_KEY from .env (or an `ant auth login` profile).

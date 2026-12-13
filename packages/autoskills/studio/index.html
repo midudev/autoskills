@@ -22,19 +22,28 @@
         <p class="eyebrow">autoskills</p>
         <h1>Desk</h1>
       </div>
-      <p class="lede">
-        Installed skills on this machine, plus the automatic set for
-        <span id="project-name">this project</span>.
-      </p>
-      <p class="path" id="project-path"></p>
+      <div>
+        <p class="eyebrow">Project / <span id="project-name"></span></p>
+        <p class="path" id="project-path"></p>
+      </div>
+      <p id="health"></p>
     </header>
-
+    <section class="atlas" aria-label="Project analysis">
+      <div id="map"></div>
+      <div id="details" tabindex="0" aria-live="polite"></div>
+    </section>
     <nav class="tabs" aria-label="Views">
       <button type="button" class="tab is-active" data-view="installed" aria-pressed="true">
         Installed <span class="count" id="installed-count">0</span>
       </button>
       <button type="button" class="tab" data-view="suggested" aria-pressed="false">
         Suggested <span class="count" id="suggested-count">0</span>
+      </button>
+      <button type="button" class="tab" data-view="updates" aria-pressed="false">
+        Updates <span class="count" id="updates-count"></span>
+      </button>
+      <button type="button" class="tab" data-view="catalog" aria-pressed="false">
+        Catalog <span class="count" id="catalog-count"></span>
       </button>
     </nav>
 
@@ -48,7 +57,7 @@
           autocomplete="off"
         />
       </label>
-      <div class="filters" id="installed-filters">
+      <div class="filters is-hidden" id="installed-filters">
         <fieldset>
           <legend>Scope</legend>
           <label><input type="radio" name="scope" value="all" checked /> All</label>
@@ -83,6 +92,11 @@
       <p class="empty is-hidden" id="empty">No skills match the current filters.</p>
     </main>
 
+    <dialog class="diff-dialog" aria-labelledby="diff-title">
+      <form method="dialog"><button class="btn">Close</button></form>
+      <h2 id="diff-title"></h2>
+      <div id="diff-body"></div>
+    </dialog>
     <aside class="sheet" id="sheet" hidden>
       <div class="sheet-inner" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
         <header>
@@ -129,7 +143,7 @@
       <span><kbd>j</kbd><kbd>k</kbd> move</span>
       <span><kbd>x</kbd> mark</span>
       <span><kbd>d</kbd> delete</span>
-      <span><kbd>1</kbd><kbd>2</kbd> views</span>
+      <span><kbd>1</kbd>–<kbd>4</kbd> views</span>
     </footer>
 
     <script src="/desk.js" type="module"></script>

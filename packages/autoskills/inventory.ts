@@ -6,11 +6,12 @@ import {
   readlinkSync,
   rmSync,
   statSync,
-  writeFileSync,
+  realpathSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
-import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { readLock, saveLock, inspectBundle, checkDrawer } from "./integrity.ts";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { AGENT_FOLDER_MAP } from "./skills-map.ts";
 
@@ -326,7 +327,7 @@ function buildSkill(
     kind,
     linkTarget: info.linkTarget,
     broken: info.broken,
-    managed: managedNames.has(name) || managedNames.has(fallback),
+    managed: scope === "project" && managedNames.has(fallback),
     files: info.broken ? [] : listSkillFiles(abs, readKind),
     frontmatter,
   };
@@ -392,7 +393,11 @@ function loadManagedNames(projectDir: string): Set<string> {
   try {
     const lock = JSON.parse(readFileSync(join(projectDir, "skills-lock.json"), "utf-8"));
     if (lock?.skills && typeof lock.skills === "object") {
-      return new Set(Object.keys(lock.skills));
+      return new Set(
+        Object.keys(lock.skills).filter(
+          (k) => lock.skills[k]?.sourceType === "autoskills-registry",
+        ),
+      );
     }
   } catch {}
   return new Set();
@@ -510,7 +515,8 @@ export function readSkillFile(
   if (!existsSync(abs)) return null;
 
   try {
-    if (!statSync(abs).isFile()) return null;
+    if (!statSync(abs).isFile() || !isInside(realpathSync(skill.path), realpathSync(abs)))
+      return null;
     return { path: normalized, content: readFileSync(abs, "utf-8").slice(0, MAX_BODY_CHARS) };
   } catch {
     return null;
@@ -531,42 +537,27 @@ export function isSafeSkillPath(skillPath: string, opts: InventoryOptions): bool
   return parts.length > skillsIndex + 1;
 }
 
-function removeLockEntry(projectDir: string, skillName: string): void {
-  const lockPath = join(projectDir, "skills-lock.json");
-  let lock: { version: number; skills: Record<string, unknown> };
-  try {
-    lock = JSON.parse(readFileSync(lockPath, "utf-8"));
-    if (!lock?.skills || typeof lock.skills !== "object") return;
-  } catch {
-    return;
-  }
-  if (!(skillName in lock.skills)) return;
-  delete lock.skills[skillName];
-  writeFileSync(lockPath, JSON.stringify(lock, null, 2) + "\n");
-}
-
 function removeProjectAgentLinks(
   projectDir: string,
-  skillName: string,
-  canonicalPath: string,
-): void {
-  const drawers = knownDrawers().filter((drawer) => drawer !== ".agents");
-  for (const drawer of drawers) {
-    const linkPath = join(projectDir, drawer, "skills", skillName);
-    if (!existsSync(linkPath)) continue;
+  name: string,
+  canonical: string,
+  hash?: string,
+) {
+  for (const drawer of knownDrawers().filter((d) => d !== ".agents")) {
+    const path = join(projectDir, drawer, "skills", name);
     try {
-      const lst = lstatSync(linkPath);
-      if (lst.isSymbolicLink()) {
-        rmSync(linkPath, { force: true });
-        continue;
-      }
+      checkDrawer(projectDir, drawer);
+      const stat = lstatSync(path, { throwIfNoEntry: false });
+      if (
+        stat?.isSymbolicLink() &&
+        resolve(dirname(path), readlinkSync(path)) === resolve(canonical)
+      )
+        rmSync(path, { force: true });
+      else if (hash && stat?.isDirectory() && inspectBundle(path)?.hash === hash)
+        rmSync(path, { force: true, recursive: true });
     } catch {
-      continue;
+      /* Leave unrelated or inaccessible agent copies alone. */
     }
-    if (resolve(linkPath) === resolve(canonicalPath)) continue;
-    try {
-      rmSync(linkPath, { recursive: true, force: true });
-    } catch {}
   }
 }
 
@@ -593,13 +584,32 @@ export function removeInstalledSkills(ids: string[], opts: InventoryOptions): Re
     }
 
     try {
+      const root = skill.scope === "project" ? opts.projectDir : resolveHomeDir(opts.homeDir);
+      if (!isInside(realpathSync(root), realpathSync(dirname(skill.path))))
+        throw new Error("Outside project or home");
+      const name = basename(skill.path);
+      const canonical = skill.scope === "project" && skill.drawer === ".agents";
+      const lock = canonical ? readLock(opts.projectDir) : null;
+      const record = lock?.skills[name];
+      if (
+        canonical &&
+        record?.sourceType === "autoskills-registry" &&
+        record.computedHash &&
+        inspectBundle(skill.path)?.hash !== record.computedHash
+      )
+        throw new Error("Local changes protected");
       rmSync(skill.path, { recursive: true, force: true });
-      if (skill.scope === "project" && skill.drawer === ".agents") {
-        removeLockEntry(opts.projectDir, skill.name);
-        removeProjectAgentLinks(opts.projectDir, skill.name, skill.path);
-      } else if (skill.scope === "project" && skill.managed) {
-        const canonical = join(opts.projectDir, ".agents", "skills", skill.name);
-        if (!existsSync(canonical)) removeLockEntry(opts.projectDir, skill.name);
+      if (canonical) {
+        removeProjectAgentLinks(
+          opts.projectDir,
+          name,
+          skill.path,
+          record?.sourceType === "autoskills-registry" ? record.computedHash : undefined,
+        );
+        if (lock && record) {
+          delete lock.skills[name];
+          saveLock(opts.projectDir, lock);
+        }
       }
       removed.push(id);
     } catch (err) {

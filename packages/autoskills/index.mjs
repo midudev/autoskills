@@ -4,11 +4,11 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const [major, minor] = process.versions.node.split(".").map(Number);
+const [major] = process.versions.node.split(".").map(Number);
 
-if (major < 22 || (major === 22 && minor < 6)) {
+if (major < 24) {
   console.error(
-    `\n  ⚠ autoskills requires Node.js >= 22.6.0.` +
+    `\n  ⚠ autoskills requires Node.js >= 24.0.0.` +
       `\n  Current version: ${process.version}` +
       `\n  Please upgrade → https://nodejs.org\n`,
   );

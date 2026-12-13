@@ -2,8 +2,14 @@ import { resolve, dirname, join } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import { detectTechnologies, collectSkills, detectAgents, getInstalledSkillNames } from "./lib.ts";
-import type { SkillEntry, Technology, ComboSkill } from "./lib.ts";
+import { createInterface } from "node:readline/promises";
+import { detectAgents, workspaceDirs, AGENT_FOLDER_MAP } from "./lib.ts";
+import { projectReport, type Candidate, type Report } from "./manager.ts";
+import { intents, type Intent } from "./recommendations.ts";
+import { removeInstalledSkills, skillIdForPath } from "./inventory.ts";
+import { changes } from "./changes.ts";
+import { readLock } from "./integrity.ts";
+
 import {
   log,
   write,
@@ -12,7 +18,6 @@ import {
   green,
   yellow,
   cyan,
-  magenta,
   red,
   pink,
   gray,
@@ -20,26 +25,23 @@ import {
   SHOW_CURSOR,
 } from "./colors.ts";
 import { printBanner, multiSelect, formatTime } from "./ui.ts";
-import {
-  clearAutoskillsCache,
-  installAll,
-  loadRegistry,
-  securityCheckForSkillPath,
-} from "./installer.ts";
+import { offerCliUpdate, shouldCheckCliUpdate } from "./cli-update.ts";
+import { clearAutoskillsCache, getAutoskillsCacheDir, installAll } from "./installer.ts";
 import type { InstallSecurityCheck } from "./installer.ts";
 import { cleanupClaudeMd } from "./claude.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const VERSION: string = (() => {
+const { version: VERSION, packageDir } = (() => {
   for (const base of [__dirname, resolve(__dirname, "..")]) {
     const p = join(base, "package.json");
     if (!existsSync(p)) continue;
     try {
       const pkg = JSON.parse(readFileSync(p, "utf-8"));
-      if (pkg.name === "autoskills") return pkg.version;
+      if (pkg.name === "autoskills" && typeof pkg.version === "string")
+        return { version: pkg.version, packageDir: base };
     } catch {}
   }
-  return "0.0.0";
+  return { version: "0.0.0", packageDir: __dirname };
 })();
 const ISSUES_URL = "https://github.com/midudev/autoskills/issues";
 
@@ -50,115 +52,135 @@ process.on("SIGINT", () => {
 
 // ── CLI ──────────────────────────────────────────────────────
 
-interface CliArgs {
-  command: string | null;
-  autoYes: boolean;
-  dryRun: boolean;
-  verbose: boolean;
-  help: boolean;
-  clearCache: boolean;
-  agents: string[];
-  port: number | null;
-  noOpen: boolean;
+const commands = [
+  "install",
+  "doctor",
+  "check",
+  "audit",
+  "context",
+  "update",
+  "restore",
+  "search",
+  "add",
+  "remove",
+  "ui",
+];
+const json = process.argv.slice(2).includes("--json");
+const tty = !!process.stdin.isTTY && !!process.stdout.isTTY && !json;
+function showHelp() {
+  log(`
+  autoskills — Manage project skills
+
+    npx autoskills                       Review the project and choose changes
+    npx autoskills doctor                Diagnose installation and recommendations
+    npx autoskills check --json          Check project drift in CI
+    npx autoskills audit                 Inspect hashes, scripts and registry reviews
+    npx autoskills context               Estimate description and SKILL.md tokens
+    npx autoskills search [query]        Browse the registry
+    npx autoskills add <name...>         Install specific registry skills
+    npx autoskills update [name...]      Update managed skills
+    npx autoskills restore <name>        Restore the cached previous bundle
+    npx autoskills remove <name...>      Remove managed project skills
+    npx autoskills install --frozen-lockfile   Reproduce locked bundles
+    npx autoskills ui [--port N] [--no-open]  Open the local desk
+
+    --diff                    Preview changed lines on update (may download to cache)
+    --minimal                 Essential skills only
+    --for <intent>            ${Object.keys(intents).join(", ")}
+    --workspace <path>        Target a declared workspace
+    -a, --agent <agents...>   Target specific agents
+    -y, --yes                 Apply without prompting
+    --dry-run                 Preview without writing
+    --json                    Machine-readable output
+    --clear-cache             Delete cached downloads and rollback bundles
+    -v, --verbose             Show install trace
+    --no-update-check         Skip the interactive CLI update check
+    -V, --version             Show the CLI version
+    -h, --help                Show help
+  `);
 }
 
-function parseArgs(): CliArgs {
+function parseArgs() {
   const args = process.argv.slice(2);
-  const command = args[0] && !args[0].startsWith("-") ? args[0] : null;
-  const agents: string[] = [];
-  const agentIdx = args.findIndex((a) => a === "-a" || a === "--agent");
-  if (agentIdx !== -1) {
-    for (let i = agentIdx + 1; i < args.length; i++) {
-      if (args[i].startsWith("-")) break;
-      agents.push(args[i]);
-    }
+  const names: string[] = [],
+    agents: string[] = [];
+  let command = "",
+    workspace = "",
+    intent: Intent | undefined,
+    port: number | undefined;
+  const flags = new Set<string>();
+  while (args.length) {
+    const arg = args.shift()!;
+    const value = () => {
+      if (!args[0] || args[0].startsWith("-")) throw new Error("Missing value for " + arg);
+      return args.shift()!;
+    };
+    if (arg === "--workspace") workspace = value();
+    else if (arg === "--for") {
+      const key = value();
+      if (!Object.hasOwn(intents, key)) throw new Error("Unknown intent: " + key);
+      intent = key as Intent;
+    } else if (arg === "--port" || arg === "-p") {
+      port = Number(value());
+      if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid port");
+    } else if (arg === "-a" || arg === "--agent") {
+      do {
+        agents.push(value());
+      } while (args[0] && !args[0].startsWith("-"));
+    } else if (
+      [
+        "--diff",
+        "-y",
+        "--yes",
+        "--json",
+        "--minimal",
+        "--dry-run",
+        "--frozen-lockfile",
+        "-v",
+        "--verbose",
+        "--no-open",
+        "--no-update-check",
+        "--version",
+        "-V",
+        "--clear-cache",
+        "-h",
+        "--help",
+      ].includes(arg)
+    )
+      flags.add(arg);
+    else if (arg.startsWith("-")) throw new Error("Unknown option: " + arg);
+    else if (!command) command = arg;
+    else names.push(arg);
   }
-  const portIdx = args.findIndex((a) => a === "-p" || a === "--port");
-  const portValue = portIdx !== -1 ? Number(args[portIdx + 1]) : NaN;
+  if (flags.has("--diff") && command !== "update") throw new Error("Use update --diff");
+  if (flags.has("--clear-cache") && command) throw new Error("Use --clear-cache separately");
+  if (command && !commands.includes(command)) throw new Error("Unknown command: " + command);
+  if (names.length && !["search", "update", "add", "remove", "restore"].includes(command))
+    throw new Error("Unexpected skill name");
+  if (["add", "remove", "restore"].includes(command) && !names.length)
+    throw new Error("Provide a skill name");
+  if (flags.has("--frozen-lockfile") && (command !== "install" || intent || flags.has("--minimal")))
+    throw new Error("Use install --frozen-lockfile without filters");
+  if (
+    (intent || flags.has("--minimal")) &&
+    !["", "install", "doctor", "check", "search"].includes(command)
+  )
+    throw new Error("Filters are not supported for " + command);
+  for (const agent of agents)
+    if (!["universal", "codex", "cursor", ...Object.values(AGENT_FOLDER_MAP)].includes(agent))
+      throw new Error("Unknown agent: " + agent);
+  const projectDir = resolve(workspace || ".");
+  if (workspace && projectDir !== resolve(".") && !workspaceDirs(resolve(".")).includes(projectDir))
+    throw new Error("Unknown workspace: " + workspace);
   return {
     command,
-    autoYes: args.includes("-y") || args.includes("--yes"),
-    dryRun: args.includes("--dry-run"),
-    verbose: args.includes("--verbose") || args.includes("-v"),
-    help: args.includes("--help") || args.includes("-h"),
-    clearCache: args.includes("--clear-cache"),
-    agents,
-    port: Number.isInteger(portValue) && portValue > 0 ? portValue : null,
-    noOpen: args.includes("--no-open") || process.env.AUTOSKILLS_UI_NO_OPEN === "1",
+    projectDir,
+    intent,
+    port,
+    names: [...new Set(names)],
+    agents: agents.length ? agents : detectAgents(),
+    flags,
   };
-}
-
-function showHelp(): void {
-  log(`
-  ${bold("autoskills")} — Auto-install the best AI skills for your project
-
-  ${bold("Usage:")}
-    npx autoskills                   Detect & install skills
-    npx autoskills ${dim("ui")}                  Browse installed skills locally
-    npx autoskills ${dim("-y")}                   Skip confirmation
-    npx autoskills ${dim("--dry-run")}            Show what would be installed
-    npx autoskills ${dim("--clear-cache")}        Clear downloaded skills cache
-    npx autoskills ${dim("-a cursor claude-code")} Install for specific IDEs only
-
-  ${bold("Options:")}
-    -y, --yes       Skip confirmation prompt
-    --dry-run       Show skills without installing
-    --clear-cache   Clear downloaded skills cache
-    -v, --verbose   Show install trace and error details
-    -a, --agent     Install for specific IDEs only (e.g. cursor, claude-code)
-    -h, --help      Show this help message
-
-  ${bold("UI:")}
-    npx autoskills ui                Open the local skills desk
-    npx autoskills ui ${dim("--port 4000")}     Use a custom port
-    npx autoskills ui ${dim("--no-open")}       Do not open the browser
-`);
-}
-
-// ── Display ──────────────────────────────────────────────────
-
-function printDetected(detected: Technology[], combos: ComboSkill[], isFrontend: boolean): void {
-  if (detected.length > 0) {
-    const withSkills = detected.filter((t) => t.skills.length > 0);
-    const withoutSkills = detected.filter((t) => t.skills.length === 0);
-    const allTech = [...withSkills, ...withoutSkills];
-
-    log(cyan("   ◆ ") + bold("Detected technologies:"));
-    log();
-
-    const COLS = 3;
-    const colWidth = Math.max(...allTech.map((t) => t.name.length)) + 3;
-
-    const formatTech = (tech: Technology): string => {
-      const hasSkills = tech.skills.length > 0;
-      const icon = hasSkills ? green("✔") : dim("●");
-      const name = tech.name.padEnd(colWidth);
-      return `${icon} ${hasSkills ? name : dim(name)}`;
-    };
-
-    for (let i = 0; i < allTech.length; i += COLS) {
-      const row = allTech
-        .slice(i, i + COLS)
-        .map(formatTech)
-        .join("");
-      log(`     ${row}`);
-    }
-
-    if (combos.length > 0) {
-      log();
-      log(magenta("   ◆ ") + bold("Detected combos:"));
-      log();
-      for (const combo of combos) {
-        log(magenta(`     ⚡ `) + combo.name);
-      }
-    }
-    log();
-  }
-
-  if (isFrontend && detected.length === 0) {
-    log(cyan("   ◆ ") + bold("Web frontend detected ") + dim("(from project files)"));
-    log();
-  }
 }
 
 function formatSkillLabel(skill: string, { styled = false }: { styled?: boolean } = {}): string {
@@ -179,13 +201,9 @@ function formatSkillLabel(skill: string, { styled = false }: { styled?: boolean 
   return `${muted(author)} ${gray("›")} ${cyan(bold(skillName))}`;
 }
 
-// Security checks worth showing before installing: warnings and notes.
-function securityNoticeForSkill(skill: string): InstallSecurityCheck | null {
-  const check = securityCheckForSkillPath(skill);
-  return check && check.status !== "ok" ? check : null;
-}
-
 function securityTag(check: InstallSecurityCheck | null): { plain: string; styled: string } {
+  if (check?.status === "pending")
+    return { plain: " (review pending)", styled: yellow(" (review pending)") };
   if (check?.status === "warning") {
     const plain = " (security check ⚠)";
     return { plain, styled: yellow(plain) };
@@ -201,9 +219,11 @@ function formatSecurityDetail(check: InstallSecurityCheck, width: number): strin
   const indent = "       ";
   const textWidth = Math.max(20, width - indent.length - 2);
   const lines = [
-    check.status === "warning"
-      ? yellow(`     ⚠ Security check for ${check.name}:`)
-      : cyan(`     ℹ Security note for ${check.name}:`),
+    check.status === "pending"
+      ? yellow("     ? Review pending for " + check.name)
+      : check.status === "warning"
+        ? yellow(`     ⚠ Security check for ${check.name}:`)
+        : cyan(`     ℹ Security note for ${check.name}:`),
   ];
 
   for (const finding of check.findings.map((f) => f.trim()).filter(Boolean)) {
@@ -218,43 +238,6 @@ function formatSecurityDetail(check: InstallSecurityCheck, width: number): strin
   }
   lines.push("");
   return lines;
-}
-
-function printSkillsList(skills: SkillEntry[]): void {
-  const INSTALLED_TAG = " (installed)";
-  const entries = skills.map((s) => ({
-    ...s,
-    label: formatSkillLabel(s.skill),
-    styledLabel: formatSkillLabel(s.skill, { styled: true }),
-    security: securityTag(securityNoticeForSkill(s.skill)),
-  }));
-  const maxEffective = Math.max(
-    ...entries.map(
-      (e) => e.label.length + (e.installed ? INSTALLED_TAG.length : 0) + e.security.plain.length,
-    ),
-  );
-  const newCount = skills.filter((s) => !s.installed).length;
-  const installedCount = skills.length - newCount;
-  const countLabel =
-    installedCount > 0
-      ? `(${skills.length}, ${installedCount} already installed)`
-      : `(${skills.length})`;
-  log(cyan("   ◆ ") + bold(`Skills to install `) + dim(countLabel));
-  log();
-  for (let i = 0; i < entries.length; i++) {
-    const { label, styledLabel, sources, installed, security } = entries[i];
-    const techSources = sources.filter((s) => !s.includes(" + "));
-    const installedTag = installed ? dim(INSTALLED_TAG) : "";
-    const effectiveLen =
-      label.length + (installed ? INSTALLED_TAG.length : 0) + security.plain.length;
-    const pad = " ".repeat(maxEffective - effectiveLen);
-    const num = String(i + 1).padStart(2, " ");
-    const sourceSuffix = techSources.length > 0 ? `  ${dim(`← ${techSources.join(", ")}`)}` : "";
-    log(
-      dim(`   ${num}.`) + ` ${styledLabel}${installedTag}${security.styled}${pad}${sourceSuffix}`,
-    );
-  }
-  log();
 }
 
 function stripAnsi(str: string): string {
@@ -369,11 +352,13 @@ function printSecurityChecks(checks: InstallSecurityCheck[]): void {
 
   for (const { check, findings } of sorted) {
     const status =
-      check.status === "warning"
-        ? yellow("warning")
-        : check.status === "info"
-          ? cyan("info")
-          : green("ok");
+      check.status === "pending"
+        ? yellow("pending")
+        : check.status === "warning"
+          ? yellow("warning")
+          : check.status === "info"
+            ? cyan("info")
+            : green("ok");
     const lines = wrapText(findings, findingsWidth);
     log(
       `   | ${visiblePad(truncateVisible(check.name, skillWidth), skillWidth)} | ${visiblePad(status, checkWidth)} | ${visiblePad(lines[0], findingsWidth)} |`,
@@ -463,230 +448,412 @@ function printSummary({ installed, failed, errors, elapsed, verbose }: SummaryOp
   log();
 }
 
-// ── Skill Selection ──────────────────────────────────────────
-
-async function selectSkills(skills: SkillEntry[], autoYes: boolean): Promise<SkillEntry[]> {
-  if (autoYes) {
-    printSkillsList(skills);
-    return skills;
+function overview(report: Report) {
+  for (const w of report.workspaces) {
+    const title = w.path === "." ? "Project" : w.path;
+    log(cyan("   ◆ " + title + "  ") + [...w.technologies, ...w.combos].join(" · "));
+    if (!w.technologies.length && w.isFrontend) log("     Web frontend detected");
   }
-
-  const INSTALLED_TAG = " (installed)";
-  const labelCache = new Map<
-    string,
-    {
-      label: string;
-      styledLabel: string;
-      notice: InstallSecurityCheck | null;
-      tag: { plain: string; styled: string };
-    }
-  >();
-  for (const s of skills) {
-    const notice = securityNoticeForSkill(s.skill);
-    labelCache.set(s.skill, {
-      label: formatSkillLabel(s.skill),
-      styledLabel: formatSkillLabel(s.skill, { styled: true }),
-      notice,
-      tag: securityTag(notice),
-    });
-  }
-  const countStatus = (status: InstallSecurityCheck["status"]) =>
-    skills.filter((s) => labelCache.get(s.skill)!.notice?.status === status).length;
-  const warnedCount = countStatus("warning");
-  const notedCount = countStatus("info");
-  const maxEffective = Math.max(
-    ...skills.map((s) => {
-      const cached = labelCache.get(s.skill)!;
-      return (
-        cached.label.length + (s.installed ? INSTALLED_TAG.length : 0) + cached.tag.plain.length
-      );
-    }),
+  if (!report.workspaces.some((w) => w.technologies.length || w.isFrontend))
+    log("   No supported technologies detected.");
+  const c = report.counts;
+  log(
+    bold(
+      `   ${c.current} current · ${c.updates} updates · ${c.available} available · ${c.issues} issues\n`,
+    ),
   );
-
-  const newCount = skills.filter((s) => !s.installed).length;
-  const installedCount = skills.length - newCount;
-  const countLabel =
-    installedCount > 0
-      ? `${skills.length} found, ${installedCount} already installed`
-      : `${skills.length} found`;
-  log(cyan("   ◆ ") + bold(`Select skills to install `) + dim(`(${countLabel})`));
-  if (warnedCount + notedCount > 0) {
-    const counts = [
-      warnedCount > 0 && `${warnedCount} with warnings`,
-      notedCount > 0 && `${notedCount} with notes`,
-    ].filter(Boolean);
-    log(
-      (warnedCount > 0 ? yellow("   ⚠ ") : cyan("   ℹ ")) +
-        dim(`Security review: ${counts.join(", ")}. Move the cursor onto a skill to see why.`),
-    );
-  }
-  log();
-
-  const selected = await multiSelect(skills, {
-    labelFn: (s) => {
-      const { label, styledLabel, tag } = labelCache.get(s.skill)!;
-      const installedTag = s.installed ? " " + dim("(installed)") : "";
-      const effectiveLen =
-        label.length + (s.installed ? INSTALLED_TAG.length : 0) + tag.plain.length;
-      return styledLabel + installedTag + tag.styled + " ".repeat(maxEffective - effectiveLen);
-    },
-    hintFn: (s) => {
-      const techSources = s.sources.filter((src) => !src.includes(" + "));
-      return techSources.length > 1 ? `← ${techSources.join(", ")}` : "";
-    },
-    groupFn: (s) => s.sources[0],
-    detailFn: (s, _i, width) => {
-      const { notice } = labelCache.get(s.skill)!;
-      return notice ? formatSecurityDetail(notice, width) : [];
-    },
-    initialSelected: skills.map((s) => !s.installed),
-    shortcuts:
-      installedCount > 0
-        ? [
-            { key: "n", label: "new", fn: (items: SkillEntry[]) => items.map((s) => !s.installed) },
-            {
-              key: "i",
-              label: "installed",
-              fn: (items: SkillEntry[]) => items.map((s) => s.installed),
-            },
-          ]
-        : [],
-  });
-
-  if (selected.length === 0) {
-    log();
-    log(dim("   Nothing selected."));
-    log();
-    process.exit(0);
-  }
-
-  return selected;
 }
 
-// ── Main ─────────────────────────────────────────────────────
+function showContext({ context: c }: Report) {
+  log(bold("   Estimated project tokens (~4 characters/token)"));
+  log(`   Descriptions: ${c.description} · Full SKILL.md files: ${c.instructions}\n`);
+  for (const e of c.entries)
+    log(
+      `   ${e.name.padEnd(32)} ${String(e.description).padStart(6)}  ${String(e.instructions).padStart(7)}  ${cyan("▰".repeat(Math.ceil((16 * e.instructions) / (c.entries[0].instructions || 1))))}`,
+    );
+  for (const group of c.overlaps) log(yellow("   Possible overlap: " + group.join(", ")));
+  for (const name of c.duplicates) log(yellow("   Duplicate: " + name));
+}
 
-async function main(): Promise<void> {
-  const { command, autoYes, dryRun, verbose, help, clearCache, agents, port, noOpen } = parseArgs();
-
-  if (command && command !== "ui") {
-    log(yellow(`   Unknown command: ${command}`));
-    showHelp();
-    process.exit(1);
+function label(s: Candidate) {
+  return formatSkillLabel(s.skill, { styled: true }) + securityTag(s.security).styled;
+}
+function list(items: Candidate[], details = true) {
+  for (const item of items) {
+    log(
+      "   " +
+        label(item) +
+        dim(
+          "  · " +
+            [
+              item.status,
+              item.tier,
+              ...item.reasons,
+              ...item.workspaces.filter((w) => w !== "."),
+            ].join(" · "),
+        ),
+    );
+    if (item.changedFiles.length && details)
+      log(
+        dim(
+          "     " +
+            item.changedFiles.length +
+            " files differ · " +
+            item.changedFiles
+              .slice(0, 5)
+              .map((f) => f.change + " " + f.file)
+              .join(", "),
+        ),
+      );
   }
-
-  if (help) {
-    showHelp();
-    process.exit(0);
+  if (details) printSecurityChecks(items.map((c) => c.security).filter((c) => c.status !== "ok"));
+}
+function diagnose(report: Report, audit: boolean) {
+  if (audit) {
+    for (const s of report.skills) {
+      log(
+        bold("   " + s.name) +
+          " · " +
+          (s.managed && s.localHash && s.localHash === s.lockedHash
+            ? "matches lock"
+            : "unverified") +
+          " · " +
+          s.status,
+      );
+      log(
+        "     Registry: " +
+          s.source +
+          " @ " +
+          s.commit.slice(0, 10) +
+          " · review " +
+          s.security.status,
+      );
+      if (s.localHash !== s.registryHash)
+        log(yellow("     Review applies only to the registry bundle."));
+      if (s.allowedTools) log("     Declared tools: " + s.allowedTools);
+      if (s.networkHints.length)
+        log("     Possible external commands: " + s.networkHints.join(", "));
+      if (s.localScripts.length) log("     Local scripts: " + s.localScripts.join(", "));
+      if (s.scripts.length) log("     Registry scripts: " + s.scripts.join(", "));
+      if (s.security.status !== "ok")
+        log("     " + [s.security.summary, ...s.security.findings].join(" "));
+    }
+    for (const s of report.unmanaged)
+      log("   " + s.name + " · unmanaged · " + s.agent + " " + s.scripts.join(", "));
+  } else {
+    overview(report);
+    list([...report.skills, ...report.recommended.filter((s) => s.status === "available")], false);
+    for (const name of report.unmatched) log(yellow("   Outside detected stack: " + name));
+    for (const name of report.context.duplicates) log(yellow("   Duplicate: " + name));
+    for (const group of report.context.overlaps)
+      log(yellow("   Possible overlap: " + group.join(", ")));
+    if (report.counts.updates) log(cyan("\n   Review updates with autoskills update --dry-run"));
   }
+  for (const issue of report.issues) log(red("   ! " + issue));
+}
 
-  if (command === "ui") {
+async function ask(question: string) {
+  const reader = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    return (await reader.question(question)).trim();
+  } finally {
+    reader.close();
+  }
+}
+async function choose(items: Candidate[], defaults: Candidate[]) {
+  if (!items.length) return [];
+  return multiSelect(items, {
+    labelFn: label,
+    hintFn: (s) => [s.status, ...s.reasons].join(" · "),
+    groupFn: (s) => s.tier,
+    detailFn: (s, _i, width) => [
+      ...(s.changedFiles.length
+        ? [
+            "     " +
+              s.changedFiles.length +
+              " files differ · " +
+              s.changedFiles
+                .slice(0, 3)
+                .map((f) => f.file)
+                .join(", "),
+          ]
+        : []),
+      ...(s.security.status === "ok" ? [] : formatSecurityDetail(s.security, width)),
+    ],
+    initialSelected: items.map((s) => defaults.includes(s)),
+    shortcuts: [
+      { key: "n", label: "new", fn: (rows) => rows.map((s) => s.status === "available") },
+      { key: "u", label: "updates", fn: (rows) => rows.map((s) => s.status === "update") },
+      { key: "r", label: "recommended", fn: (rows) => rows.map((s) => defaults.includes(s)) },
+    ],
+  });
+}
+
+async function main() {
+  const { command, projectDir, port, agents, intent, names, flags } = parseArgs();
+  const dry = flags.has("--dry-run"),
+    yes = flags.has("-y") || flags.has("--yes"),
+    frozen = flags.has("--frozen-lockfile");
+  const verbose = flags.has("-v") || flags.has("--verbose");
+  if (flags.has("-h") || flags.has("--help")) return showHelp();
+  if (flags.has("--version") || flags.has("-V"))
+    return log(json ? JSON.stringify({ version: VERSION }) : VERSION);
+  if (shouldCheckCliUpdate(command, flags, tty)) {
+    const exitCode = await offerCliUpdate(
+      VERSION,
+      packageDir,
+      getAutoskillsCacheDir(),
+      ask,
+      process.argv.slice(2),
+    );
+    if (exitCode !== undefined) {
+      process.exitCode = exitCode;
+      return;
+    }
+  }
+  if (flags.has("--clear-cache")) {
+    if (dry) return log(json ? '{"dryRun":true}' : "   Cache unchanged.");
+    const result = clearAutoskillsCache();
+    return log(
+      json
+        ? JSON.stringify(result)
+        : (result.removed ? "Cleared autoskills cache: " : "No autoskills cache found: ") +
+            result.cacheDir,
+    );
+  }
+  async function ui() {
+    if (json || dry) throw new Error("ui requires a live server without --json or --dry-run");
     const { runDesk } = await import("./desk.ts");
     await runDesk({
-      projectDir: resolve("."),
-      port: port ?? undefined,
-      open: !noOpen,
+      projectDir,
+      port,
+      open: !flags.has("--no-open") && process.env.AUTOSKILLS_UI_NO_OPEN !== "1",
     });
+  }
+  if (command === "ui") return ui();
+  const report = projectReport(projectDir, intent);
+  const { catalog, skills, context } = report;
+  const recommendations = report.recommended.filter((s) => !flags.has("--minimal") || s.essential);
+  report.counts.available = recommendations.filter((s) => s.status === "available").length;
+  if (!json && !command) await printBanner(VERSION);
+  if (command === "context") return json ? log(JSON.stringify(context)) : showContext(report);
+  if (["doctor", "check", "audit"].includes(command)) {
+    const missing = recommendations
+      .filter((s) => s.tier === "recommended" && s.status === "available")
+      .map((s) => s.name);
+    const ok = !report.issues.length && !missing.length && !report.counts.updates;
+    if (command === "check" && !ok) process.exitCode = 1;
+    if (json)
+      return log(
+        JSON.stringify({
+          ...report,
+          catalog: undefined,
+          recommended: recommendations,
+          missing,
+          ok,
+        }),
+      );
+    diagnose({ ...report, recommended: recommendations }, command === "audit");
+    if (command === "check")
+      log(ok ? green("   Checks passed") : yellow("   Project drift detected"));
     return;
   }
-
-  if (clearCache) {
-    const { cacheDir, removed } = clearAutoskillsCache();
+  let action = command || "install";
+  let query = names.join(" ");
+  const interactive = tty && !yes && !dry && !frozen;
+  if (!json && action === "install" && !frozen) overview(report);
+  if (!command && interactive && !intent && !flags.has("--minimal")) {
     log(
-      removed
-        ? green(`   ✔ Cleared autoskills cache: ${cacheDir}`)
-        : dim(`   No autoskills cache found: ${cacheDir}`),
+      "   1  Review changes\n   2  Apply recommended changes\n   3  Explore skills\n   4  Run diagnostics\n   5  Open dashboard\n",
     );
-    log();
-    process.exit(0);
+    const answer = await ask("   Choose [1] or q to quit › ");
+    if (answer === "5") return ui();
+    if (answer === "4") return diagnose(report, false);
+    if (answer === "3") action = "search";
+    else if (answer === "2") action = "apply";
+    else if (answer && answer !== "1") return;
   }
-
-  await printBanner(VERSION);
-
-  const projectDir = resolve(".");
-
-  write(dim("   Scanning project...\r"));
-  const { detected, isFrontend, combos } = detectTechnologies(projectDir);
-  write("\x1b[K");
-
-  if (detected.length === 0 && !isFrontend) {
-    log(yellow("   ⚠ No supported technologies detected."));
-    log(dim("   Make sure you run this in a project directory."));
-    log();
-    process.exit(0);
-  }
-
-  printDetected(detected, combos, isFrontend);
-
-  const installedNames = getInstalledSkillNames(projectDir);
-  const skills = collectSkills({ detected, isFrontend, combos, installedNames });
-  const resolvedAgents = agents.length > 0 ? agents : detectAgents();
-
-  if (skills.length === 0) {
-    log(yellow("   No skills available for your stack yet."));
-    log(dim("   Check https://autoskills.sh for the latest."));
-    log();
-    process.exit(0);
-  }
-
-  if (!dryRun) {
-    setImmediate(loadRegistry);
-  }
-
-  if (dryRun) {
-    printSkillsList(skills);
-    const notices = skills
-      .map((s) => securityNoticeForSkill(s.skill))
-      .filter((check): check is InstallSecurityCheck => check !== null);
-    if (notices.length > 0) {
-      printSecurityChecks(notices);
-      log();
+  const lookup = (name: string) => {
+    const item = catalog.find((c) => c.name === name || c.skill === name);
+    if (!item) throw new Error("Unknown registry skill: " + name);
+    return item;
+  };
+  let choices: Candidate[] = [];
+  if (action === "search") {
+    if (!query && interactive)
+      query = await ask("   Search name, author or technology (Enter for all) › ");
+    choices = (intent || flags.has("--minimal") ? recommendations : catalog).filter((s) =>
+      [s.skill, ...s.sources].join(" ").toLowerCase().includes(query.toLowerCase()),
+    );
+    if (!interactive) {
+      if (json) return log(JSON.stringify(choices));
+      list(choices, false);
+      return log("   " + choices.length + " matches");
     }
-    log(dim(`   Agents: ${resolvedAgents.join(", ")}`));
-    log(dim("   --dry-run: nothing was installed."));
-    log();
-    process.exit(0);
+    choices = choices.filter((s) => ["available", "update", "missing"].includes(s.status));
+  } else if (frozen) {
+    const lock = readLock(projectDir);
+    if (!lock) throw new Error("Missing skills-lock.json");
+    choices = Object.keys(lock.skills).map(lookup);
+    if (choices.some((s) => !s.managed || s.status === "modified" || s.status === "external"))
+      throw new Error("Cannot reproduce modified or external skills");
+  } else if (action === "update") {
+    choices = names.length
+      ? names.map(lookup)
+      : skills.filter(
+          (s) => s.managed && ["update", "missing", "modified", "external"].includes(s.status),
+        );
+    if (choices.some((s) => !s.managed))
+      throw new Error("Only AutoSkills-managed skills can be updated");
+  } else if (action === "remove" || action === "restore" || action === "add") {
+    choices = names.map(lookup);
+    if (action !== "add" && choices.some((s) => !s.managed || !s.installed))
+      throw new Error(
+        "Only installed AutoSkills-managed skills can be " +
+          (action === "remove" ? "removed" : "restored"),
+      );
+    if (action === "restore" && choices.some((s) => !s.previousHash))
+      throw new Error("No previous version recorded");
+  } else {
+    choices = recommendations
+      .slice()
+      .sort(
+        (a, b) =>
+          ["recommended", "optional", "specialized"].indexOf(a.tier) -
+          ["recommended", "optional", "specialized"].indexOf(b.tier),
+      );
   }
-
-  const selectedSkills = await selectSkills(skills, autoYes);
-
-  log();
-
-  log(cyan("   ◆ ") + bold("Installing skills..."));
-  log(dim(`   Agents: ${resolvedAgents.join(", ")}`));
-  log();
-
-  const startTime = Date.now();
-  const { installed, failed, errors, securityChecks } = await installAll(
-    selectedSkills,
-    resolvedAgents,
-    {
-      verbose,
-    },
+  const blocked = choices.filter((s) => s.status === "modified" || s.status === "external");
+  if (blocked.length && !["install", "apply"].includes(action))
+    throw new Error(
+      "Local changes or another source protected: " + blocked.map((s) => s.name).join(", "),
+    );
+  const actionable = choices.filter(
+    (s) =>
+      !blocked.includes(s) &&
+      (frozen || s.status !== "current" || ["add", "restore", "remove"].includes(action)),
   );
-  const elapsed = Date.now() - startTime;
-  const claudeCleanup = cleanupClaudeMd(projectDir);
-
-  if (process.stdout.isTTY && !verbose) {
-    const up = selectedSkills.length + 2;
-    write(`\x1b[${up}A\r\x1b[K`);
-    log(green("   ◆ ") + bold("Done!"));
-    write(`\x1b[${selectedSkills.length + 1}B`);
-  }
-
-  if (claudeCleanup.cleaned) {
-    if (claudeCleanup.deleted) {
-      log(dim("   Removed autoskills section from CLAUDE.md (file was empty, deleted)."));
-    } else {
-      log(dim("   Removed autoskills section from CLAUDE.md."));
+  const defaults = actionable.filter((s) =>
+    action === "search"
+      ? false
+      : action === "install" || action === "apply"
+        ? frozen || s.tier === "recommended"
+        : true,
+  );
+  const preview = dry || (!tty && !yes && !frozen);
+  if (flags.has("--diff")) {
+    const diffs = [];
+    for (const item of choices.filter((c) => c.status === "update")) {
+      const files = await changes(projectDir, item);
+      diffs.push({ name: item.name, files });
+      if (!json)
+        for (const file of files) {
+          log(bold(item.name + "/" + file.file) + " · " + file.change);
+          for (const line of file.lines ?? [])
+            log((line.startsWith("+") ? green : red)(line.replace(/\p{Cc}/gu, " ")));
+          if (file.truncated) log(dim("… preview limited"));
+        }
     }
-    log();
+    if (json) return log(JSON.stringify(diffs));
+    if (!diffs.length) log("   No updates");
+    return;
   }
-
-  printSecurityChecks(securityChecks);
-  printSummary({ installed, failed, errors, elapsed, verbose });
+  if (preview) {
+    if (json)
+      return log(
+        JSON.stringify({
+          action,
+          agents,
+          workspaces: report.workspaces,
+          dryRun: true,
+          choices,
+          selected: defaults.map((s) => s.name),
+        }),
+      );
+    list(choices);
+    log(dim("   Agents: " + agents.join(", ")));
+    return log(
+      dim(
+        dry
+          ? "   --dry-run: nothing was installed."
+          : "   Preview only. Use --yes to apply changes without a terminal.",
+      ),
+    );
+  }
+  if (!json && blocked.length)
+    log(yellow("   Skipping protected skills: " + blocked.map((s) => s.name).join(", ")));
+  if (interactive && action !== "apply" && actionable.length)
+    log(
+      bold(
+        "   " +
+          ({
+            remove: "Remove from project",
+            restore: "Restore previous bundles",
+            update: "Update managed skills",
+            search: "Add from catalog",
+          }[action] ?? "Review skills to install or update"),
+      ),
+    );
+  const selected =
+    interactive && action !== "apply" ? await choose(actionable, defaults) : defaults;
+  const skipped = blocked.map((s) => s.name);
+  if (!selected.length)
+    return log(
+      json
+        ? JSON.stringify({ action, installed: 0, failed: 0, skipped })
+        : "   No changes selected.",
+    );
+  if (!json) {
+    log(
+      bold(
+        "   " +
+          (frozen
+            ? "Frozen install"
+            : action === "remove"
+              ? "Remove"
+              : action === "restore"
+                ? "Restore"
+                : "Install or update"),
+      ),
+    );
+    list(selected);
+    if (
+      interactive &&
+      action === "apply" &&
+      selected.some((s) => ["warning", "pending"].includes(s.security.status)) &&
+      (await ask("   Include skills with warnings or pending reviews? [y/N] ")).toLowerCase() !==
+        "y"
+    )
+      return;
+  }
+  if (action === "remove") {
+    const ids = selected.map((s) => skillIdForPath(join(projectDir, ".agents", "skills", s.name)));
+    const result = removeInstalledSkills(ids, { projectDir, homeDir: projectDir });
+    log(
+      json
+        ? JSON.stringify(result)
+        : `   Removed ${result.removed.length}. ${result.errors.map((e) => e.error).join(", ")}`,
+    );
+    if (result.errors.length) process.exitCode = 1;
+    return;
+  }
+  const start = Date.now();
+  const result = await installAll(selected, agents, {
+    projectDir,
+    verbose: verbose && !json,
+    quiet: json,
+    frozen,
+    restore: action === "restore",
+  });
+  if (result.failed) process.exitCode = 1;
+  if (result.installed && !frozen && ["install", "apply"].includes(action))
+    cleanupClaudeMd(projectDir);
+  if (json) return log(JSON.stringify({ action, skipped, ...result }));
+  printSummary({ ...result, elapsed: Date.now() - start, verbose });
 }
 
-main().catch((err: Error) => {
-  console.error(red(`\n   Error: ${err.message}\n`));
-  process.exit(1);
+main().catch((error: Error) => {
+  if (json) log(JSON.stringify({ error: error.message }));
+  else log(red("   " + error.message));
+  process.exitCode = 1;
 });
