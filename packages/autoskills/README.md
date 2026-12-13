@@ -92,7 +92,7 @@ AutoSkills verifies downloaded files against the SHA-256 hashes in its manifest.
 
 ## Supported Technologies
 
-AutoSkills recognizes 94 technologies and 24 combinations. Browse the [full detection map](https://github.com/midudev/autoskills/blob/main/packages/autoskills/skills-map.ts) or use the examples below to check how detection works.
+AutoSkills recognizes 95 technologies and 24 combinations. Browse the [full detection map](https://github.com/midudev/autoskills/blob/main/packages/autoskills/skills-map.ts) or use the examples below to check how detection works.
 
 ### Frameworks & Libraries
 
