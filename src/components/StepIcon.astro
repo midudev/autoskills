@@ -1,0 +1,27 @@
+---
+interface Props {
+  name: "scan" | "rank" | "verify" | "sync";
+}
+const { name } = Astro.props;
+---
+<svg viewBox="0 0 16 16" width="32" height="32" aria-hidden="true" fill="currentColor" shape-rendering="crispEdges">
+  {name === "scan" && <g color="#5bdccc">
+    <path opacity=".2" d="M2 4h4v2h8v7H2z"/>
+    <path d="M1 3h5v1H2v8H1zM6 4h1v1H6zM7 5h7v1H7zM14 6h1v6h-1zM2 12h12v1H2z"/>
+    <path d="M3 8h10v1H3zM7 7h2v3H7z"/>
+  </g>}
+  {name === "rank" && <g color="#ebbc70">
+    <path d="M7 1h2v1h2v1h2v1h2v1h-2v1h-2v1H9v1H7V7H5V6H3V5H1V4h2V3h2V2h2z"/>
+    <path opacity=".8" d="M1 7h2v1h2v1h2v1h2V9h2V8h2V7h2v2h-2v1h-2v1H9v1H7v-1H5v-1H3V9H1z"/>
+    <path opacity=".5" d="M1 11h2v1h2v1h2v1h2v-1h2v-1h2v-1h2v1h-2v1h-2v1H9v1H7v-1H5v-1H3v-1H1z"/>
+  </g>}
+  {name === "verify" && <g color="#afafff">
+    <path opacity=".22" d="M3 4h3V3h4v1h3v6h-2v2H9v2H7v-2H5v-2H3z"/>
+    <path d="M7 1h2v1h3v1h2v7h-1V4h-2V3H9V2H7v1H5v1H3v6H2V3h2V2h3zM3 10h1v1H3zM4 11h1v1H4zM5 12h2v1H5zM7 13h2v1H7zM9 12h2v1H9zM11 11h1v1h-1zM12 10h1v1h-1z"/>
+    <path d="M5 7h1v1h1v1h1V8h1V7h1V6h1V5h1v2h-1v1h-1v1H9v1H8v1H7v-1H6V9H5z"/>
+  </g>}
+  {name === "sync" && <g color="#fb99a1">
+    <path id="sync-arrow" d="M2 7V5h1V4h1V3h2V2h4v1h2v1h1V2h2v5h-5V5h1V4H6v1H5v1H4v1z"/>
+    <use href="#sync-arrow" transform="rotate(180 8 8)"/>
+  </g>}
+</svg>

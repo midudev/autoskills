@@ -2,6 +2,7 @@
 import Layout from '../layouts/Layout.astro';
 import Command from '../components/Command.astro';
 import Commands from '../components/Commands.astro';
+import StepIcon from '../components/StepIcon.astro';
 import Terminal from '../components/Terminal.astro';
 import Registry from '../components/Registry.astro';
 import Sponsors from '../components/Sponsors.astro';
@@ -20,7 +21,7 @@ const repo = 'https://github.com/midudev/autoskills';
   <main>
     <a class="skip" href="#commands">Skip to commands</a>
     <pre class="ascii-reveal logo" aria-hidden="true">{LOGO_LINES}</pre>
-    <h1><span class="sr-only">AutoSkills. </span>Detect your tech stack and manage AI agent skills for your project.</h1>
+    <h1><span class="sr-only">AutoSkills. </span>Detect your tech stack and manage <em>AI agent skills</em> for your project.</h1>
 
     <h2 class="try">Try it now</h2>
     <Command primary command="npx autoskills --dry-run" />
@@ -37,18 +38,22 @@ const repo = 'https://github.com/midudev/autoskills';
       <h2>How it works</h2>
       <ol class="steps">
         <li>
+          <StepIcon name="scan" />
           <h3>Scan your project</h3>
           <p>Run <code>npx autoskills</code> from your project root. Add <code>--dry-run</code> to preview matches without installing.</p>
         </li>
         <li>
+          <StepIcon name="rank" />
           <h3>Get recommendations by workspace</h3>
           <p>AutoSkills checks dependencies, versions, config files, scripts and imports. Each app in a monorepo gets its own matches.</p>
         </li>
         <li>
+          <StepIcon name="verify" />
           <h3>Review changes before installing</h3>
           <p>Inspect sources, review notes and diffs. AutoSkills verifies selected files with SHA-256 and protects local edits.</p>
         </li>
         <li>
+          <StepIcon name="sync" />
           <h3>Keep your team in sync</h3>
           <p>Commit <code>skills-lock.json</code> and pin the CLI version. Use frozen installs and <code>check --json</code> in CI, or restore a cached version locally.</p>
         </li>

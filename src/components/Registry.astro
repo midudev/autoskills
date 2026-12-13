@@ -249,7 +249,7 @@ const states = ["approved", "pending", "flagged"];
   select {
     background: #18181b;
     border: 1px solid #303034;
-
+    border-radius: 6px;
     font-size: 13px;
     padding: 12px;
     color: #e4e6e8;
@@ -331,6 +331,16 @@ const states = ["approved", "pending", "flagged"];
     justify-self: end;
     color: var(--cyan);
     font-size: 12px;
+  }
+  .state::before {
+    content: "";
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    background: currentColor;
+    border-radius: 50%;
+    margin-right: 7px;
+    vertical-align: 0.125em;
   }
   [data-state="pending"] .state {
     color: #f8cc85;

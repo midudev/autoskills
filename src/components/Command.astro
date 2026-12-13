@@ -72,17 +72,24 @@ const { command, primary } = Astro.props;
     stroke: #34d399;
   }
   .primary {
-    background: #18181bcc;
-    border: 1px solid var(--rule);
+    background: #0e1b1e;
+    border: 1px solid #26505a;
+    border-radius: 6px;
+    transition: background .2s, border-color .2s;
     padding: 12px 16px;
     color: #f4f4f5;
     font-size: 14px;
   }
+  .primary span,
   .primary svg {
-    margin-left: 20px;
+    color: var(--cyan);
+  }
+  .primary svg {
+    margin-left: 28px;
   }
   .primary:hover {
-    border-color: #52525b;
+    background: #102629;
+    border-color: var(--cyan);
   }
   @media (max-width: 560px) {
     .primary {

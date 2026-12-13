@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
-import { existsSync, readFileSync, realpathSync, utimesSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { newerRelease, offerCliUpdate, shouldCheckCliUpdate } from "../cli-update.ts";
 import { useTmpDir, writeFile, writeJson } from "./helpers.ts";
@@ -83,12 +83,17 @@ describe("CLI updates", () => {
   it("checks once per day per installed version even on decline", async (t) => {
     const request = t.mock.method(globalThis, "fetch", async () => registry());
     const ask = t.mock.fn(async () => "");
-    for (let i = 0; i < 2; i++)
-      strictEqual(await offerCliUpdate("1.0.0", tmp.path, tmp.path, ask, [], "npm"), undefined);
+    const check = () => offerCliUpdate("1.0.0", tmp.path, tmp.path, ask, [], "npm");
+    strictEqual(await check(), undefined);
+    const stamp = join(tmp.path, "cli-check-1.0.0");
+    // Repeat within the same millisecond, even on filesystems with sub-ms timestamps.
+    const now = Math.floor(statSync(stamp).mtimeMs);
+    t.mock.method(Date, "now", () => now);
+    strictEqual(await check(), undefined);
     strictEqual(request.mock.callCount(), 1);
     strictEqual(ask.mock.callCount(), 1);
-    utimesSync(join(tmp.path, "cli-check-1.0.0"), 0, 0);
-    await offerCliUpdate("1.0.0", tmp.path, tmp.path, ask, [], "npm");
+    utimesSync(stamp, 0, 0);
+    await check();
     strictEqual(request.mock.callCount(), 2);
     strictEqual(ask.mock.callCount(), 2);
   });

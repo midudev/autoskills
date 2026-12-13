@@ -1,5 +1,5 @@
 import {
-  log,
+  log as defaultLog,
   write,
   bold,
   dim,
@@ -51,11 +51,15 @@ function renderAnimatedLogo(frame: number, speed: number): string[] {
   );
 }
 
-export async function printBanner(version: string): Promise<void> {
+export async function printBanner(
+  version: string,
+  log: (line?: string) => void = defaultLog,
+  tty = !!process.stdout.isTTY,
+): Promise<void> {
   const ver = `v${version}`;
   const subtitle = `Manage AI skills for your project · ${ver}`;
 
-  if (!process.stdout.isTTY || "NO_COLOR" in process.env) {
+  if (!tty || "NO_COLOR" in process.env) {
     log();
     for (const line of LOGO_LINES) log(bold(cyan(line)));
     log(dim(subtitle));

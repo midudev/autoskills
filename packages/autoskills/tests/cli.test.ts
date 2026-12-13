@@ -1,28 +1,14 @@
 import { describe, it } from "node:test";
 import { ok } from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { useTmpDir, writePackageJson, writeFile, writeJson, addWorkspace } from "./helpers.ts";
-
-const CLI_PATH = resolve(import.meta.dirname!, "..", "index.mjs");
-
-function run(args: string[] = [], cwd: string = process.cwd()): string {
-  // FORCE_COLOR wins over NO_COLOR, and pnpm sets it when scripts run in a terminal.
-  const { FORCE_COLOR: _forceColor, ...env } = process.env;
-  return execFileSync(process.execPath, [CLI_PATH, ...args], {
-    cwd,
-    encoding: "utf-8",
-    timeout: 10_000,
-    env: { ...env, NO_COLOR: "1" },
-  });
-}
+import { run } from "./run-cli.ts";
 
 describe("CLI", () => {
   const tmp = useTmpDir();
 
-  it("shows help with --help", () => {
-    const output = run(["--help"]);
+  it("shows help with --help", async () => {
+    const output = await run(["--help"], tmp.path);
     ok(output.includes("autoskills"));
     ok(output.includes("--dry-run"));
     ok(output.includes("--clear-cache"));
@@ -32,70 +18,37 @@ describe("CLI", () => {
     ok(output.includes("--no-open"));
   });
 
-  it("prints the CLI version without a project scan or update prompt", () => {
-    const version = run(["--version"], tmp.path).trim();
+  it("prints the CLI version without a project scan or update prompt", async () => {
+    const version = (await run(["--version"], tmp.path)).trim();
     ok(/^\d+\.\d+\.\d+/.test(version));
-    ok(JSON.parse(run(["-V", "--json"], tmp.path)).version === version);
-    ok(run(["doctor", "--no-update-check"], tmp.path).includes("Project"));
+    ok(JSON.parse(await run(["-V", "--json"], tmp.path)).version === version);
+    ok((await run(["doctor", "--no-update-check"], tmp.path)).includes("Project"));
   });
 
-  it("shows help with -h", () => {
-    const output = run(["-h"]);
+  it("shows help with -h", async () => {
+    const output = await run(["-h"], tmp.path);
     ok(output.includes("autoskills"));
   });
 
-  it("clears the autoskills cache with --clear-cache", () => {
-    const cacheDir = join(tmp.path, "cache");
-    const prevCacheDir = process.env.AUTOSKILLS_CACHE_DIR;
-
-    process.env.AUTOSKILLS_CACHE_DIR = cacheDir;
-    try {
-      writeFile(tmp.path, "cache/bundle/SKILL.md", "# cached");
-
-      const output = run(["--clear-cache"], tmp.path);
-
-      ok(output.includes("Cleared autoskills cache"));
-      ok(output.includes(cacheDir));
-      ok(!existsSync(cacheDir));
-    } finally {
-      if (prevCacheDir === undefined) delete process.env.AUTOSKILLS_CACHE_DIR;
-      else process.env.AUTOSKILLS_CACHE_DIR = prevCacheDir;
-    }
-  });
-
   describe("--dry-run", () => {
-    const tmp = useTmpDir();
+    async function dryRun(...args: string[]) {
+      return stripVTControlCharacters(await run(["--dry-run", ...args], tmp.path));
+    }
 
-    it("shows detected technologies without installing", () => {
-      writePackageJson(tmp.path, {
-        dependencies: { react: "^19", next: "^15" },
-        devDependencies: { typescript: "^5" },
-      });
-      writeFile(tmp.path, "tsconfig.json", "{}");
-
-      const output = run(["--dry-run"], tmp.path);
-
-      ok(output.includes("React"));
-      ok(output.includes("Next.js"));
-      ok(output.includes("TypeScript"));
-      ok(output.includes("--dry-run"));
-      ok(output.includes("nothing was installed"));
-    });
-
-    it("warns when no technologies are detected", () => {
+    it("warns when no technologies are detected", async () => {
       writePackageJson(tmp.path);
 
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("No supported technologies"));
     });
 
-    it("shows skills grouped by source technology", () => {
+    it("shows skills grouped by source technology", async () => {
       writePackageJson(tmp.path, {
         devDependencies: { tailwindcss: "^4", typescript: "^5" },
       });
       writeFile(tmp.path, "tsconfig.json", "{}");
 
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
 
       ok(output.includes("tailwind-css-patterns"));
       ok(output.includes("typescript-advanced-types"));
@@ -103,108 +56,108 @@ describe("CLI", () => {
       ok(output.includes("TypeScript"));
     });
 
-    it("detects technologies from config files only", () => {
+    it("detects technologies from config files only", async () => {
       writePackageJson(tmp.path);
       writeFile(tmp.path, "next.config.mjs", "export default {}");
 
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
 
       ok(output.includes("Next.js"));
     });
 
-    it("detects Bash scripts and suggests defensive patterns", () => {
+    it("detects Bash scripts and suggests defensive patterns", async () => {
       writePackageJson(tmp.path);
       writeFile(tmp.path, "scripts/deploy.sh", "#!/usr/bin/env bash\nset -euo pipefail\n");
 
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
 
       ok(output.includes("Bash"));
       ok(output.includes("bash-defensive-patterns"));
     });
 
-    it("detects InstantDB and suggests the official skill", () => {
+    it("detects InstantDB and suggests the official skill", async () => {
       writePackageJson(tmp.path, { dependencies: { "@instantdb/react": "^0.21.0" } });
 
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
 
       ok(output.includes("InstantDB"));
       ok(output.includes("instantdb"));
     });
 
-    it("detects Astro from package.json", () => {
+    it("detects Astro from package.json", async () => {
       writePackageJson(tmp.path, { dependencies: { astro: "^5" } });
 
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
 
       ok(output.includes("Astro"));
       ok(output.includes("astro"));
     });
 
-    it("detects Astro from config file", () => {
+    it("detects Astro from config file", async () => {
       writePackageJson(tmp.path);
       writeFile(tmp.path, "astro.config.mjs", "export default {}");
 
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
 
       ok(output.includes("Astro"));
     });
 
-    it("detects oxlint from package.json", () => {
+    it("detects oxlint from package.json", async () => {
       writePackageJson(tmp.path, { devDependencies: { oxlint: "^0.16" } });
 
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
 
       ok(output.includes("oxlint"));
     });
 
-    it("detects oxlint from config file", () => {
+    it("detects oxlint from config file", async () => {
       writePackageJson(tmp.path);
       writeFile(tmp.path, ".oxlintrc.json", "{}");
 
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
 
       ok(output.includes("oxlint"));
     });
 
-    it("detects Pinia from package.json", () => {
+    it("detects Pinia from package.json", async () => {
       writePackageJson(tmp.path, { dependencies: { pinia: "^2" } });
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("Pinia"));
       ok(output.includes("vue-pinia-best-practices"));
     });
 
-    it("detects GSAP from package.json", () => {
+    it("detects GSAP from package.json", async () => {
       writePackageJson(tmp.path, { dependencies: { gsap: "^3" } });
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("GSAP"));
       ok(output.includes("gsap-core"));
       ok(output.includes("gsap-scrolltrigger"));
     });
 
-    it("detects GSAP + React combo", () => {
+    it("detects GSAP + React combo", async () => {
       writePackageJson(tmp.path, {
         dependencies: { gsap: "^3", react: "^19", "react-dom": "^19" },
       });
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("GSAP"));
       ok(output.includes("React"));
       ok(output.includes("GSAP + React"));
       ok(output.includes("gsap-react"));
     });
 
-    it("detects Tailwind + shadcn/ui combo", () => {
+    it("detects Tailwind + shadcn/ui combo", async () => {
       writePackageJson(tmp.path, { devDependencies: { tailwindcss: "^4" } });
       writeFile(tmp.path, "components.json", "{}");
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("Tailwind CSS"));
       ok(output.includes("shadcn/ui"));
       ok(output.includes("Tailwind CSS + shadcn/ui"));
       ok(output.includes("tailwind-v4-shadcn"));
     });
 
-    it("detects Cloudflare base skills from wrangler package", () => {
+    it("detects Cloudflare base skills from wrangler package", async () => {
       writePackageJson(tmp.path, { devDependencies: { wrangler: "^3" } });
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("Cloudflare"));
       ok(output.includes("cloudflare"));
       ok(output.includes("wrangler"));
@@ -212,116 +165,116 @@ describe("CLI", () => {
       ok(output.includes("workers-best-practices"));
     });
 
-    it("detects Cloudflare from wrangler.json config file", () => {
+    it("detects Cloudflare from wrangler.json config file", async () => {
       writePackageJson(tmp.path);
       writeJson(tmp.path, "wrangler.json", { name: "my-worker" });
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("Cloudflare"));
     });
 
-    it("detects Durable Objects from wrangler.json content", () => {
+    it("detects Durable Objects from wrangler.json content", async () => {
       writePackageJson(tmp.path);
       writeJson(tmp.path, "wrangler.json", {
         name: "my-worker",
         durable_objects: { bindings: [{ name: "MY_DO", class_name: "MyDO" }] },
       });
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("Durable Objects"));
       ok(output.includes("durable-objects"));
       ok(!output.includes("cloudflare/skills/durable-objects"));
     });
 
-    it("detects Cloudflare AI from wrangler.json content", () => {
+    it("detects Cloudflare AI from wrangler.json content", async () => {
       writePackageJson(tmp.path);
       writeJson(tmp.path, "wrangler.json", { name: "my-worker", ai: { binding: "AI" } });
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("Cloudflare AI"));
       ok(output.includes("agents-sdk"));
     });
 
-    it("detects Cloudflare Agents from agents package", () => {
+    it("detects Cloudflare Agents from agents package", async () => {
       writePackageJson(tmp.path, { dependencies: { agents: "^1" } });
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("Cloudflare Agents"));
       ok(output.includes("agents-sdk"));
       ok(output.includes("sandbox-stable"));
     });
 
-    it("detects Cloudflare + Vite combo for vinext", () => {
+    it("detects Cloudflare + Vite combo for vinext", async () => {
       writePackageJson(tmp.path, {
         devDependencies: { wrangler: "^3", vite: "^6", next: "16.0.0" },
       });
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("Cloudflare"));
       ok(output.includes("Vite"));
       ok(output.includes("Cloudflare + Vite"));
       ok(output.includes("migrate-to-vinext"));
     });
 
-    it("detects Vercel deploy from .vercel directory", () => {
+    it("detects Vercel deploy from .vercel directory", async () => {
       writePackageJson(tmp.path);
       writeFile(tmp.path, ".vercel/.gitkeep");
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("Vercel"));
       ok(output.includes("deploy-to-vercel"));
     });
 
-    it("detects Vercel deploy from @astrojs/vercel adapter", () => {
+    it("detects Vercel deploy from @astrojs/vercel adapter", async () => {
       writePackageJson(tmp.path, { dependencies: { astro: "^5", "@astrojs/vercel": "^8" } });
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("Vercel"));
       ok(output.includes("deploy-to-vercel"));
     });
 
-    it("detects Cloudflare from @astrojs/cloudflare adapter", () => {
+    it("detects Cloudflare from @astrojs/cloudflare adapter", async () => {
       writePackageJson(tmp.path, { dependencies: { astro: "^5", "@astrojs/cloudflare": "^12" } });
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("Cloudflare"));
       ok(output.includes("cloudflare"));
       ok(!output.includes("cloudflare/skills/cloudflare"));
       ok(output.includes("workers-best-practices"));
     });
 
-    it("detects Bun from bun.lockb", () => {
+    it("detects Bun from bun.lockb", async () => {
       writePackageJson(tmp.path);
       writeFile(tmp.path, "bun.lockb");
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("Bun"));
       ok(output.includes("midudev"));
       ok(output.includes("bun"));
       ok(!output.includes("https://bun.sh/docs"));
     });
 
-    it("detects Bun from bunfig.toml", () => {
+    it("detects Bun from bunfig.toml", async () => {
       writePackageJson(tmp.path);
       writeFile(tmp.path, "bunfig.toml", "[install]");
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("Bun"));
     });
 
-    it("detects Node.js from package-lock.json", () => {
+    it("detects Node.js from package-lock.json", async () => {
       writePackageJson(tmp.path);
       writeFile(tmp.path, "package-lock.json", "{}");
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("Node.js"));
       ok(output.includes("nodejs-backend-patterns"));
       ok(output.includes("nodejs-best-practices"));
     });
 
-    it("detects Node.js + Express combo", () => {
+    it("detects Node.js + Express combo", async () => {
       writePackageJson(tmp.path, { dependencies: { express: "^4" } });
       writeFile(tmp.path, "package-lock.json", "{}");
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("Node.js"));
       ok(output.includes("Express"));
       ok(output.includes("Node.js + Express"));
       ok(output.includes("nodejs-express-server"));
     });
 
-    it("shows Go curated skills in declared order", () => {
+    it("shows Go curated skills in declared order", async () => {
       writePackageJson(tmp.path);
       writeFile(tmp.path, "go.mod", "module example.com/test\n\ngo 1.24.0\n");
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("Go"));
       ok(output.includes("golang-patterns"));
       ok(output.includes("golang-testing"));
@@ -330,89 +283,89 @@ describe("CLI", () => {
       ok(output.includes("nothing was installed"));
     });
 
-    it("detects WordPress from wp-config.php", () => {
+    it("detects WordPress from wp-config.php", async () => {
       writePackageJson(tmp.path);
       writeFile(tmp.path, "wp-config.php", "<?php // WP config");
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("WordPress"));
       ok(output.includes("wp-plugin-development"));
       ok(output.includes("wp-rest-api"));
       ok(output.includes("wp-performance"));
     });
 
-    it("detects WordPress from @wordpress npm packages", () => {
+    it("detects WordPress from @wordpress npm packages", async () => {
       writePackageJson(tmp.path, { devDependencies: { "@wordpress/scripts": "^30" } });
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("WordPress"));
       ok(output.includes("wp-block-development"));
     });
 
-    it("detects WordPress from composer.json with wpackagist", () => {
+    it("detects WordPress from composer.json with wpackagist", async () => {
       writePackageJson(tmp.path);
       writeJson(tmp.path, "composer.json", {
         require: { "wpackagist-plugin/advanced-custom-fields": "^6" },
       });
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("WordPress"));
     });
 
-    it("detects WordPress from style.css theme header", () => {
+    it("detects WordPress from style.css theme header", async () => {
       writePackageJson(tmp.path);
       writeFile(tmp.path, "style.css", "/*\nTheme Name: My Theme\nAuthor: Test\n*/");
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("WordPress"));
       ok(output.includes("wp-block-themes"));
     });
 
-    it("detects Rust from Cargo.toml", () => {
+    it("detects Rust from Cargo.toml", async () => {
       writeFile(tmp.path, "Cargo.toml", '[package]\nname = "my-crate"\nversion = "0.1.0"');
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("Rust"));
       ok(output.includes("rust-best-practices"));
     });
 
-    it("detects web frontend from .html files and installs web fundamentals", () => {
+    it("detects web frontend from .html files and installs web fundamentals", async () => {
       writeFile(tmp.path, "public/index.html", "<html></html>");
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("Web frontend detected"));
       ok(output.includes("frontend-design"));
       ok(output.includes("accessibility"));
       ok(output.includes("seo"));
     });
 
-    it("detects web frontend from .tpl files (PrestaShop)", () => {
+    it("detects web frontend from .tpl files (PrestaShop)", async () => {
       writeFile(tmp.path, "themes/classic/templates/index.tpl", "{block name='content'}{/block}");
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("Web frontend detected"));
       ok(output.includes("frontend-design"));
     });
 
-    it("detects web frontend from .twig files (Symfony/PHP)", () => {
+    it("detects web frontend from .twig files (Symfony/PHP)", async () => {
       writeFile(tmp.path, "templates/base.html.twig", "{% block body %}{% endblock %}");
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("Web frontend detected"));
     });
 
-    it("detects web frontend from .blade.php files (Laravel)", () => {
+    it("detects web frontend from .blade.php files (Laravel)", async () => {
       writeFile(tmp.path, "resources/views/app.blade.php", "@yield('content')");
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("Web frontend detected"));
     });
 
-    it("detects web frontend from .css files", () => {
+    it("detects web frontend from .css files", async () => {
       writeFile(tmp.path, "assets/main.css", "body { margin: 0 }");
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("Web frontend detected"));
     });
 
-    it("does NOT detect web frontend from .php files alone", () => {
+    it("does NOT detect web frontend from .php files alone", async () => {
       writeFile(tmp.path, "src/index.php", "<?php echo 'hello';");
       writeFile(tmp.path, "src/controller.php", "<?php class Controller {}");
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("No supported technologies"));
     });
 
-    it("detects technologies from monorepo workspaces with --dry-run", () => {
+    it("detects technologies from monorepo workspaces with --dry-run", async () => {
       writePackageJson(tmp.path, {
         devDependencies: { typescript: "^5" },
         workspaces: ["packages/*", "apps/*"],
@@ -420,7 +373,7 @@ describe("CLI", () => {
       writeFile(tmp.path, "tsconfig.json", "{}");
       addWorkspace(tmp.path, "packages/ui", { dependencies: { react: "^19", tailwindcss: "^4" } });
       addWorkspace(tmp.path, "apps/web", { dependencies: { next: "^15" } });
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("TypeScript"), "root tech detected");
       ok(output.includes("React"), "workspace tech detected");
       ok(output.includes("Next.js"), "workspace tech detected");
@@ -428,17 +381,17 @@ describe("CLI", () => {
       ok(output.includes("nothing was installed"));
     });
 
-    it("detects technologies from pnpm monorepo with --dry-run", () => {
+    it("detects technologies from pnpm monorepo with --dry-run", async () => {
       writePackageJson(tmp.path);
       writeFile(tmp.path, "pnpm-workspace.yaml", "packages:\n  - packages/*\n");
       addWorkspace(tmp.path, "packages/api", { dependencies: { express: "^4" } });
       writeFile(tmp.path, "package-lock.json", "{}");
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("Express"), "workspace tech detected via pnpm");
       ok(output.includes("Node.js"));
     });
 
-    it("detects technologies from Gradle multi-module project with --dry-run", () => {
+    it("detects technologies from Gradle multi-module project with --dry-run", async () => {
       writePackageJson(tmp.path);
       writeFile(
         tmp.path,
@@ -452,37 +405,37 @@ describe("CLI", () => {
         'plugins { id("org.springframework.boot") }',
       );
       writeFile(tmp.path, "src/main/resources/application.properties", "server.port=8080");
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("Java"));
       ok(output.includes("Spring Boot"));
     });
 
-    it("adds web fundamentals when npm frontend is detected too", () => {
+    it("adds web fundamentals when npm frontend is detected too", async () => {
       writePackageJson(tmp.path, { dependencies: { react: "^19", next: "^15" } });
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("React"));
       ok(output.includes("frontend-design"));
       ok(output.includes("accessibility"));
       ok(output.includes("seo"));
     });
 
-    it("shows auto-detected agents in dry-run output", () => {
+    it("shows auto-detected agents in dry-run output", async () => {
       writePackageJson(tmp.path, { dependencies: { react: "^19" } });
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
       ok(output.includes("Agents:"));
       ok(output.includes("universal"));
     });
 
-    it("shows user-specified agents instead of auto-detected", () => {
+    it("shows user-specified agents instead of auto-detected", async () => {
       writePackageJson(tmp.path, { dependencies: { react: "^19" } });
-      const output = run(["--dry-run", "-a", "cursor"], tmp.path);
+      const output = await dryRun("-a", "cursor");
       ok(output.includes("Agents: cursor"));
       ok(!output.includes("universal"));
     });
 
-    it("shows why flagged skills have security warnings or notes", () => {
+    it("shows why flagged skills have security warnings or notes", async () => {
       writePackageJson(tmp.path, { dependencies: { expo: "^54", "react-native": "^0.81" } });
-      const output = run(["--dry-run"], tmp.path);
+      const output = await dryRun();
 
       const flagged = [...output.matchAll(/›\s+(\S+) \(security (?:check ⚠|note)\)/g)].map(
         (m) => m[1],

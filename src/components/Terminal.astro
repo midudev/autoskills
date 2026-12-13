@@ -22,13 +22,26 @@ const line = () => ({ "--delay": `${delay++ * 85 + 650}ms` });
     <div class="bar">
       <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
       <div class="views" role="group" aria-label="Demo view">
-        <button aria-pressed="true" aria-controls="output">Terminal</button>
-        <button aria-pressed="false" aria-controls="dashboard">Project map</button>
+        <button aria-pressed="true" aria-controls="dashboard">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linejoin="round" aria-hidden="true">
+            <path d="m8 1 7 4-7 4-7-4zM1 8l7 4 7-4M1 11l7 4 7-4"/>
+          </svg>
+          Project map
+        </button>
+        <button aria-pressed="false" aria-controls="output">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+            <path d="m2 3 5 5-5 5m6-1h6"/>
+          </svg>
+          Terminal
+        </button>
       </div>
-      <button id="replay" aria-label="Replay terminal demo" title="Replay demo">↻</button>
+      <button hidden id="replay" aria-label="Replay terminal demo" title="Replay demo">↻</button>
     </div>
     <div class="scroll">
-      <div id="output">
+      <div id="dashboard">
+        <ProjectDemo />
+      </div>
+      <div id="output" hidden>
         <div class="prompt">$ <code>autoskills --dry-run</code></div>
         <pre class="ascii-reveal" aria-hidden="true">{banner}</pre>
         <p style={line()}>Manage AI skills for your project</p>
@@ -50,10 +63,6 @@ const line = () => ({ "--delay": `${delay++ * 85 + 650}ms` });
         ))}
         <p class="green summary" style={line()}>✔ Dry run complete. Nothing was installed.</p>
         <p class="next" style={line()}>$ <span aria-hidden="true">▋</span></p>
-      </div>
-      <div id="dashboard" hidden>
-        <ProjectDemo />
-        <p class="hint">Select a tower to inspect the sample project.</p>
       </div>
     </div>
   </div>
@@ -89,7 +98,9 @@ const line = () => ({ "--delay": `${delay++ * 85 + 650}ms` });
     display: flex;
     flex-direction: column;
     background: #09090b;
-    border: 1px solid var(--rule);
+    border: 1px solid #303439;
+    border-radius: 10px;
+    overflow: hidden;
   }
   .bar,
   .views,
@@ -101,7 +112,8 @@ const line = () => ({ "--delay": `${delay++ * 85 + 650}ms` });
   .bar {
     padding: 0 14px;
     border-bottom: 1px solid var(--rule);
-    min-height: 40px;
+    min-height: 48px;
+    background: #131416;
   }
   .dots {
     gap: 6px;
@@ -111,17 +123,25 @@ const line = () => ({ "--delay": `${delay++ * 85 + 650}ms` });
     width: 10px;
     height: 10px;
     border-radius: 50%;
-    background: #303034;
+  }
+  i:first-child { background: #ff746b; }
+  i:nth-child(2) { background: #f5bf51; }
+  i:last-child { background: #51ce82; }
+  .views button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 47px;
   }
   .bar button {
     font-size: 12px;
     padding-block: 8px;
   }
-  .bar button:hover,
-  .bar button[aria-pressed="true"] {
+  .bar button:hover {
     color: #f4f4f5;
   }
   .bar button[aria-pressed="true"] {
+    color: #67e8f9;
     box-shadow: 0 1px var(--cyan);
   }
   #replay {
@@ -194,11 +214,6 @@ const line = () => ({ "--delay": `${delay++ * 85 + 650}ms` });
   h3 {
     animation: print 0.16s ease-out var(--delay) backwards;
   }
-  .hint {
-    padding: 16px;
-    text-align: center;
-    animation: none;
-  }
   @keyframes type {
     from {
       width: 0;
@@ -219,6 +234,9 @@ const line = () => ({ "--delay": `${delay++ * 85 + 650}ms` });
   }
   @media (min-width: 1024px) {
     aside {
+      display: grid;
+      grid-template-rows: minmax(0, 1fr);
+      background: radial-gradient(ellipse at 50% 30%, #12202385, transparent 70%);
       position: fixed;
       inset: 0 0 0 50%;
       padding: clamp(32px, 3.35vw, 48px);
@@ -226,10 +244,12 @@ const line = () => ({ "--delay": `${delay++ * 85 + 650}ms` });
       margin: 0;
     }
     .terminal {
-      height: 100%;
-      border-radius: 8px;
-      overflow: hidden;
-      box-shadow: 0 25px 50px #0003;
+      max-height: 100%;
+      align-self: start;
+      width: 100%;
+      max-width: 860px;
+      justify-self: center;
+      box-shadow: 0 18px 56px #0006;
     }
   }
   @media (min-width: 1200px) and (min-height: 820px) {
@@ -261,6 +281,9 @@ const line = () => ({ "--delay": `${delay++ * 85 + 650}ms` });
     .bar {
       padding: 0 10px;
     }
+    .views button {
+      gap: 5px;
+    }
     .dots {
       gap: 4px;
       margin-right: 0;
@@ -288,6 +311,7 @@ const line = () => ({ "--delay": `${delay++ * 85 + 650}ms` });
     }
   }
   @media (max-width: 365px) {
+    .dots { display: none; }
     #output {
       padding: 12px;
       font-size: 11.5px;

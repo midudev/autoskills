@@ -128,14 +128,21 @@ main {
   font-size: min(1.75vw, 12px);
   line-height: 1;
   width: fit-content;
-  margin-bottom: 32px;
+  margin-bottom: 26px;
 }
 h1 {
-  color: #c4c4cc;
-  font-size: 15px;
+  color: #e4e4e7;
+  font-size: clamp(17px, 1.5vw, 22px);
+  line-height: 1.45;
+  letter-spacing: -0.035em;
   text-wrap: balance;
   margin-bottom: 32px;
-  max-width: 48ch;
+  max-width: 38ch;
+}
+h1 em {
+  color: #67e8f9;
+  font-style: normal;
+  white-space: nowrap;
 }
 h2 {
   font-size: 12px;
@@ -153,18 +160,30 @@ h3 {
 .steps {
   display: grid;
   gap: 20px;
-  counter-reset: step;
 }
 .steps li {
   position: relative;
-  padding-left: 42px;
-  counter-increment: step;
+  padding-left: 50px;
 }
-.steps li::before {
-  content: "[" counter(step) "]";
+.steps svg {
   position: absolute;
+  top: -4px;
   left: 0;
-  color: #85858f;
+  transition: transform 0.2s ease;
+}
+.steps li:hover svg {
+  transform: translateY(-2px);
+}
+.steps li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 15px;
+  top: 34px;
+  bottom: -8px;
+  border-left: 1px dashed #38383e;
+}
+.steps h3 {
+  font-weight: 600;
 }
 .steps p {
   margin-top: 3px;
@@ -176,8 +195,8 @@ h3 {
 }
 .section {
   margin-top: 48px;
-  padding-top: 46px;
-  border-top: 2px solid #3f3f46;
+  padding-top: 36px;
+  border-top: 1px solid #343438;
 }
 nav {
   display: flex;
@@ -229,11 +248,14 @@ a:hover {
 }
 .shortcuts button {
   padding: 6px;
-  opacity: 0.76;
-  transition: opacity 0.15s;
+  opacity: 0.9;
+  transition:
+    opacity 0.15s,
+    transform 0.2s ease;
 }
 .shortcuts button:hover {
   opacity: 1;
+  transform: translateY(-2px);
 }
 #copy-feedback:not(:empty) {
   position: fixed;
@@ -256,7 +278,7 @@ a:hover {
     padding: 64px 32px 64px 48px;
   }
   .logo {
-    font-size: min(0.87vw, 9px);
+    font-size: min(0.87vw, 10px);
   }
 }
 @media (max-width: 650px) {
@@ -273,7 +295,7 @@ a:hover {
   }
   h1 {
     margin-bottom: 24px;
-    font-size: 14px;
+    font-size: clamp(14px, 4vw, 17px);
   }
   .wide {
     display: none;
@@ -291,7 +313,7 @@ a:hover {
     padding-top: 32px;
   }
   .steps li {
-    padding-left: 34px;
+    padding-left: 42px;
   }
   .steps p {
     font-size: 13px;

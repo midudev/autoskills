@@ -1,4 +1,5 @@
 ---
+import { getIcon } from "../icons";
 import { projectMapSvg } from "../../packages/autoskills/studio/map.js";
 import { sampleProject, ranking, installed, workspaces } from "../sample-project.js";
 const tokens = (n: number) => `~${n.toLocaleString("en-US")} tokens`;
@@ -32,12 +33,34 @@ const svg = projectMapSvg(sampleProject);
     <span><span class="led"></span> ~/storefront</span>
     <span>Sample project</span>
   </figcaption>
-  <div class="map" set:html={svg}></div>
+  <div class="map">
+    <Fragment set:html={svg} />
+    <p>
+      <svg width="14" height="14" viewBox="0 0 16 16" stroke="currentColor" fill="none" aria-hidden="true">
+        <path d="M5 5l9 4-4 1-1 4zM2 2l1.5 1.5M1 6h2m3-5v2"/>
+      </svg>
+      Select a tower to inspect the project
+    </p>
+  </div>
   <div class="readout" aria-live="polite" aria-atomic="true">
     {panels.map(({id,command,rows}, index) => (
       <div data-panel={id} hidden={index !== 0}>
         <code><span>$</span> autoskills {command}</code>
-        <dl>{rows.map(([key,value]) => <div><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
+        <dl>
+          {rows.map(([key,value]) => (
+            <div>
+              <dt>{key}</dt>
+              <dd>
+                {id === "detect" ? value.split(" · ").map(name => (
+                  <span>
+                    {getIcon(name) && <img class:list={{inverted: name === "Next.js"}} src={getIcon(name)} width="16" height="16" alt="" />}
+                    {name}
+                  </span>
+                )) : value}
+              </dd>
+            </div>
+          ))}
+        </dl>
       </div>
     ))}
   </div>
@@ -90,20 +113,36 @@ const svg = projectMapSvg(sampleProject);
   }
   .map {
     background:
-      radial-gradient(ellipse at 50% 40%, #16272b88, transparent 70%),
-      radial-gradient(#30373c88 0.7px, transparent 0.9px) center / 15px 15px;
-    padding: 0 0 12px;
+      radial-gradient(ellipse at 50% 40%, #15323885, transparent 70%),
+      radial-gradient(#33424999 0.8px, transparent 1px) center / 16px 16px;
+    padding: clamp(10px, 2vw, 32px) 0 18px;
   }
-  .map :global(svg) {
+  .map > :global(svg) {
     display: block;
     width: 100%;
+  }
+  .map p {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    margin-top: 16px;
+    font-size: 11px;
+  }
+  .map > :global(svg > path) {
+    stroke: #77dace;
+    animation: connect 3.5s linear;
+  }
+  @keyframes connect {
+    from { stroke-dashoffset: 120; }
   }
   .map :global(.station) {
     cursor: pointer;
     outline: none;
   }
   .map :global(.tower) {
-    transition: transform 0.23s ease;
+    filter: drop-shadow(0 6px 12px color-mix(in srgb, var(--accent) 12%, transparent));
+    transition: transform 0.23s ease, filter 0.23s ease;
   }
   .map :global(.station text) {
     font-size: 16px;
@@ -136,7 +175,7 @@ const svg = projectMapSvg(sampleProject);
   dl {
     margin-top: 11px;
     display: grid;
-    gap: 5px;
+    gap: 10px;
     line-height: 1.55;
   }
   dl div {
@@ -148,10 +187,44 @@ const svg = projectMapSvg(sampleProject);
     color: var(--muted);
   }
   dd {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 5px 14px;
     text-align: right;
     color: #e3e7ed;
   }
+  dd span {
+    display: inline-flex;
+    gap: 5px;
+    align-items: center;
+  }
+  dd img {
+    height: 16px;
+    object-fit: contain;
+  }
+  .inverted {
+    filter: invert(1);
+  }
+  [data-panel="audit"] dd {
+    color: #5bdccc;
+  }
+  @media (min-width: 1024px) {
+    .map > :global(svg) {
+      /* Leave the project details visible on wide, short displays. */
+      max-height: max(260px, 100dvh - 440px);
+    }
+  }
   @media (max-width: 540px) {
+    .map p {
+      font-size: 10px;
+      margin-top: 8px;
+    }
+    .map {
+      padding-block: 10px;
+    }
+    dd { gap: 4px 8px; }
+    dd img { width: 13px; height: 13px; }
     figcaption,
     .readout {
       padding: 12px 14px;
@@ -164,6 +237,12 @@ const svg = projectMapSvg(sampleProject);
     }
     dd {
       overflow-wrap: anywhere;
+    }
+  }
+  @media (max-width: 380px) {
+    [data-panel="detect"] dl div:last-child {
+      flex-direction: column;
+      gap: 6px;
     }
   }
   @media (prefers-reduced-motion: reduce) {
