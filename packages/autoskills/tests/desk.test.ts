@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 
 import { createDeskServer } from "../desk.ts";
 import { skillIdForPath } from "../inventory.ts";
-import { _setRegistryDir } from "../installer.ts";
+import { _setRegistryDir, loadRegistry } from "../installer.ts";
 import type { RegistryEntry } from "../installer.ts";
 import { useTmpDir, writeFile } from "./helpers.ts";
 
@@ -202,6 +202,31 @@ describe("desk server", () => {
       const result = JSON.parse(res.body);
       equal(result.installed, 1);
       ok(existsSync(join(project, ".agents", "skills", "desk-install", "SKILL.md")));
+    } finally {
+      await desk.close();
+    }
+  });
+
+  it("requires dashboard confirmation for the exact bundle with a warning or pending review", async () => {
+    const regDir = join(tmp.path, "registry");
+    buildRegistry(regDir, "example", "# Example");
+    _setRegistryDir(regDir);
+    const entry = loadRegistry()!.skills.example;
+    const desk = await startDesk(tmp.path, tmp.path);
+    const install = (acceptedReviews?: string[]) =>
+      httpJson(`${desk.url}/api/install`, {
+        method: "POST",
+        body: { skills: [entry.skillPath], agents: ["universal"], acceptedReviews },
+      });
+    try {
+      entry.review.status = "pending";
+      equal((await install()).status, 409);
+      entry.review.status = "flagged";
+      equal((await install(["old-bundle"])).status, 409);
+      ok(!existsSync(join(tmp.path, "skills-lock.json")));
+      const res = await install([entry.bundleHash]);
+      equal(res.status, 200, res.body);
+      equal(JSON.parse(res.body).installed, 1);
     } finally {
       await desk.close();
     }

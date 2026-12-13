@@ -14,22 +14,13 @@ AutoSkills helps you choose and maintain AI agent skills for a project. It check
 
 ## Try it in a project
 
-Run this from the root of your project to preview what the published CLI would install.
+Use Node.js 24 or newer. From the root of your project, preview what the CLI would install.
 
 ```sh
 npx autoskills --dry-run
 ```
 
-Remove `--dry-run` to choose skills interactively.
-
-> **Manager preview** — The new commands below are in this checkout. The npm release 0.4.1 has the earlier installer and local browser. To try the manager now, use Node.js 24 or newer and run these two lines from the AutoSkills repository root in Bash or Zsh.
-
-```sh
-export AUTOSKILLS_CLI="$PWD/packages/autoskills/main.ts"
-autoskills() { node "$AUTOSKILLS_CLI" "$@"; }
-```
-
-Switch to your project in the same terminal. Run `autoskills` for the interactive menu or `autoskills ui` for the local dashboard. The shell function only lasts for this session.
+Run `npx autoskills` for the interactive menu or `npx autoskills ui` for the local dashboard. The examples below use `autoskills` as shorthand for `npx autoskills`.
 
 ## Update the CLI
 
@@ -100,7 +91,7 @@ autoskills check --json
 
 The first command reproduces the locked bundles without rewriting the lock. The second reports drift and exits with code 1 if it finds missing recommendations, updates or integrity problems. Use `check --minimal` if your team only requires essential skills. A frozen install can succeed while the check reports a newly recommended skill.
 
-Outside an interactive terminal, changes default to a preview. An explicit frozen install writes files. Use `--yes` for unattended changes only after inspecting the plan, since recommended skills can have pending reviews.
+Outside an interactive terminal, changes default to a preview. Both `--yes` and frozen installs stop before writing any skills if a selected bundle has a warning or lacks a matching review. Inspect the plan first. Use `--allow-warnings` to accept warnings or `--allow-pending` to accept unreviewed bundles for that command.
 
 ## Development
 

@@ -4,8 +4,6 @@ Manage AI agent skills for your project from the terminal or a local dashboard. 
 
 [Website](https://autoskills.sh) · [Search the registry](https://autoskills.sh/#registry) · [Source](https://github.com/midudev/autoskills)
 
-> The examples describe the new manager. If npm still offers the 0.4.1 installer, follow the [source setup](https://github.com/midudev/autoskills#try-it-in-a-project) and replace `npx autoskills` with `autoskills` below.
-
 ## Start here
 
 Use Node.js 24 or newer. From your project root, preview the matches and then open the interactive menu.
@@ -88,7 +86,14 @@ npx autoskills check --json
 
 ## Registry and integrity
 
-AutoSkills verifies downloaded files against the SHA-256 hashes in its manifest. Registry reviews apply to those exact files. Pending means the review was skipped or unavailable. Read the warnings on flagged skills and inspect scripts before use. Unattended installation with `--yes` can include skills with pending reviews.
+AutoSkills verifies downloaded files against the SHA-256 hashes in its manifest. A registry review applies only to those exact files. Restoring an older bundle or pinning a different hash counts as pending when the registry has no matching review.
+
+Review the plan with `--dry-run`. Interactive installs ask for confirmation when a selected skill has a warning or a pending review. Unattended commands, including `--yes` and `install --frozen-lockfile`, exit with code 1 before installing anything unless you explicitly accept each applicable status.
+
+- `--allow-warnings` accepts skills with security warnings for this command.
+- `--allow-pending` accepts bundles without a completed review for this command.
+
+Informational notes require no extra confirmation. File integrity checks always apply.
 
 ## Supported Technologies
 

@@ -318,7 +318,11 @@ async function installSkills(skills) {
   const res = await fetch("/api/install", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ skills, agents: state.snapshot?.agents || [] }),
+    body: JSON.stringify({
+      skills,
+      agents: state.snapshot?.agents || [],
+      acceptedReviews: notices.map((item) => item.registryHash),
+    }),
   });
   const result = await res.json();
   if (!res.ok) {

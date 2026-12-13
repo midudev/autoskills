@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-13T16:39:48.458Z",
+  "generatedAt": "2026-12-13T17:50:28.689Z",
   "reviewer": {
     "model": "claude-haiku-5-5",
     "adjudicator": "claude-opus-5-5",
@@ -43,12 +43,26 @@
       },
       "bundleHash": "698dfb0ec0cf3e8d97c3f181e13b37b3b8fbc872a4b031d812adb4193f66035e",
       "review": {
-        "status": "pending",
-        "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T16:30:41.699Z"
+        "status": "flagged",
+        "flags": [
+          "No-auth fallback uploads the project directory (excluding node_modules, .git, .env*) to Vercel endpoints (claude-skills-deploy.vercel.com, codex-deploy-skills.vercel.sh), creating a public preview deployment until claimed",
+          "Other secret-bearing files such as .npmrc or credentials JSON are not excluded from the upload",
+          "May request escalated sandbox network access in Codex and commits/pushes with `git add .` after user approval"
+        ],
+        "summary": "This is a legitimate Vercel-authored deployment skill whose fallback scripts upload the project to Vercel-owned claimable-deploy endpoints for the documented purpose of deploying it, with .env and .git excluded and no hidden or deceptive behavior.",
+        "model": "claude-opus-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:48:17.534Z"
+      },
+      "securityCheck": {
+        "status": "warning",
+        "findings": [
+          "No-auth fallback uploads the project directory (excluding node_modules, .git, .env*) to Vercel endpoints (claude-skills-deploy.vercel.com, codex-deploy-skills.vercel.sh), creating a public preview deployment until claimed",
+          "Other secret-bearing files such as .npmrc or credentials JSON are not excluded from the upload",
+          "May request escalated sandbox network access in Codex and commits/pushes with `git add .` after user approval"
+        ],
+        "summary": "This is a legitimate Vercel-authored deployment skill whose fallback scripts upload the project to Vercel-owned claimable-deploy endpoints for the documented purpose of deploying it, with .env and .git excluded and no hidden or deceptive behavior.",
+        "checkedAt": "2026-12-13T17:48:17.534Z"
       }
     },
     "vue-debug-guides": {
@@ -341,12 +355,18 @@
       },
       "bundleHash": "ef84274bb3af820e3ede22cb55863e6b0755eabe597713707ae9051a81ef3a02",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T16:30:43.487Z"
+        "summary": "Documentation-only Vue debugging guide with reference markdown files containing ordinary code examples and links; no prompt injection, exfiltration, or malicious instructions found.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:48:10.260Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "Documentation-only Vue debugging guide with reference markdown files containing ordinary code examples and links; no prompt injection, exfiltration, or malicious instructions found.",
+        "checkedAt": "2026-12-13T17:48:10.260Z"
       }
     },
     "vue": {
@@ -577,12 +597,18 @@
       },
       "bundleHash": "57b87d5f058a5c51f0a0ff09e87e949bb1d5de3b4c9e8172c15a30a5d5713e88",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T16:30:45.009Z"
+        "summary": "The skill is ordinary Pinia and Vue developer documentation with no prompt injection, exfiltration, hidden content, or destructive commands; only minor technical inaccuracies such as top-level await in non-async functions appear in code samples.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:48:09.283Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The skill is ordinary Pinia and Vue developer documentation with no prompt injection, exfiltration, hidden content, or destructive commands; only minor technical inaccuracies such as top-level await in non-async functions appear in code samples.",
+        "checkedAt": "2026-12-13T17:48:09.283Z"
       }
     },
     "svelte5-best-practices": {
@@ -611,12 +637,18 @@
       },
       "bundleHash": "89df0819dcaf5292635267d6e4262f274845c0efa3db7bc4c2a0d5aac2431117",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T16:30:45.676Z"
+        "summary": "The skill is standard Svelte 5 developer documentation covering runes, snippets, events, SvelteKit patterns, and testing, with no injection, exfiltration, or hidden content found.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:48:10.088Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The skill is standard Svelte 5 developer documentation covering runes, snippets, events, SvelteKit patterns, and testing, with no injection, exfiltration, or hidden content found.",
+        "checkedAt": "2026-12-13T17:48:10.088Z"
       }
     },
     "svelte-code-writer": {
@@ -781,12 +813,18 @@
       },
       "bundleHash": "2afd3a02edf4374598ce471dabb1ab5638851dbf7b82d0bb36f1019331eafb54",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T16:31:06.011Z"
+        "summary": "The Astro skill is ordinary developer documentation covering CLI commands, project structure, config, and adapter setup with no injection, exfiltration, or hidden content.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:48:09.197Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The Astro skill is ordinary developer documentation covering CLI commands, project structure, config, and adapter setup with no injection, exfiltration, or hidden content.",
+        "checkedAt": "2026-12-13T17:48:09.197Z"
       }
     },
     "tailwind-css-patterns": {
@@ -817,12 +855,18 @@
       },
       "bundleHash": "8fd534b64b3f305ade80c207e2f9ba4338d5e409e355af9f724c36764b6709c1",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T16:31:10.375Z"
+        "summary": "Tailwind CSS styling documentation with code examples and configuration references, with no injection, exfiltration, hidden content, or destructive commands found.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:48:10.057Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "Tailwind CSS styling documentation with code examples and configuration references, with no injection, exfiltration, hidden content, or destructive commands found.",
+        "checkedAt": "2026-12-13T17:48:10.057Z"
       }
     },
     "shadcn": {
@@ -935,12 +979,18 @@
       },
       "bundleHash": "00a4d44a332c4a5e03d210a281ef8988efbbae778607f78691013bb00d03c506",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T16:31:21.782Z"
+        "summary": "The skill is ordinary Terraform module documentation with standard patterns, examples, and best practices, with no prompt injection, exfiltration, or hidden payloads found.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:23.465Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The skill is ordinary Terraform module documentation with standard patterns, examples, and best practices, with no prompt injection, exfiltration, or hidden payloads found.",
+        "checkedAt": "2026-12-13T17:49:23.466Z"
       }
     },
     "nodejs-backend-patterns": {
@@ -1537,12 +1587,18 @@
       },
       "bundleHash": "34350d804b9934aecfc1b0303e5898125467f6239f195da9af34a5a41fc404ba",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T16:31:31.218Z"
+        "summary": "Benign Kotlin Multiplatform AGP 9.0 migration guide and read-only analysis script with no hidden instructions, exfiltration, or destructive commands.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:48:11.272Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "Benign Kotlin Multiplatform AGP 9.0 migration guide and read-only analysis script with no hidden instructions, exfiltration, or destructive commands.",
+        "checkedAt": "2026-12-13T17:48:11.272Z"
       }
     },
     "android-kotlin-core": {
@@ -1567,12 +1623,18 @@
       },
       "bundleHash": "0a510e8fc8e64eb8ea1d2042a79a07f92eb10bf9b4f8461deea5cff4b745966a",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T16:31:32.322Z"
+        "summary": "The skill is ordinary Android/Kotlin developer documentation with standard guidance, official links, and benign example commands, with no prompt injection, exfiltration, or hidden content found.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:48:12.734Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The skill is ordinary Android/Kotlin developer documentation with standard guidance, official links, and benign example commands, with no prompt injection, exfiltration, or hidden content found.",
+        "checkedAt": "2026-12-13T17:48:12.734Z"
       }
     },
     "android-compose-foundations": {
@@ -1597,12 +1659,18 @@
       },
       "bundleHash": "2fa62193bee29d68015b18b6473c1eb5db5618ed9d0209301259a0bb3f26d7e5",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T16:31:32.325Z"
+        "summary": "The skill is ordinary Android Compose developer documentation with standard guidance, official references, and benign example commands, with no injection, exfiltration, or hidden content found.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:48:10.828Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The skill is ordinary Android Compose developer documentation with standard guidance, official references, and benign example commands, with no injection, exfiltration, or hidden content found.",
+        "checkedAt": "2026-12-13T17:48:10.828Z"
       }
     },
     "android-architecture-clean": {
@@ -1627,12 +1695,18 @@
       },
       "bundleHash": "36442c8502d91da49ffe0838391eff59207fe50ca152204b8387e700938eab78",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T16:31:32.328Z"
+        "summary": "The skill is ordinary Android architecture documentation with official references, example commands, and no hidden instructions, injection, exfiltration, or destructive operations.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:48:11.018Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The skill is ordinary Android architecture documentation with official references, example commands, and no hidden instructions, injection, exfiltration, or destructive operations.",
+        "checkedAt": "2026-12-13T17:48:11.018Z"
       }
     },
     "android-di-hilt": {
@@ -1657,12 +1731,18 @@
       },
       "bundleHash": "702ff3dba5cd0fe3b87b458dcc256c56d05a9242948407a4e8d4f0eca26bf1f2",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T16:31:32.331Z"
+        "summary": "The skill is ordinary Android Hilt dependency-injection documentation with official links, test guidance, and no hidden instructions, exfiltration, or destructive commands.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:48:10.910Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The skill is ordinary Android Hilt dependency-injection documentation with official links, test guidance, and no hidden instructions, exfiltration, or destructive commands.",
+        "checkedAt": "2026-12-13T17:48:10.910Z"
       }
     },
     "android-gradle-build-logic": {
@@ -1687,12 +1767,18 @@
       },
       "bundleHash": "a06680cd5c497a398b341e1ac00a2998e76b353efaae2218c8ab1762b2fb8f5c",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T16:31:32.334Z"
+        "summary": "The skill is ordinary Android Gradle documentation with standard build commands, official references, and no prompt injection, exfiltration, or hidden content.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:48:10.897Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The skill is ordinary Android Gradle documentation with standard build commands, official references, and no prompt injection, exfiltration, or hidden content.",
+        "checkedAt": "2026-12-13T17:48:10.897Z"
       }
     },
     "android-coroutines-flow": {
@@ -1717,12 +1803,18 @@
       },
       "bundleHash": "373c0ed1eb6fe061d38ac8ceee04bdb9380c4862596d5515984d5768a85d1aaf",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T16:31:32.337Z"
+        "summary": "The skill is ordinary Android coroutines and Flow documentation with official links, runnable example commands, and no injected instructions, obfuscated content, exfiltration, or destructive actions.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:48:11.777Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The skill is ordinary Android coroutines and Flow documentation with official links, runnable example commands, and no injected instructions, obfuscated content, exfiltration, or destructive actions.",
+        "checkedAt": "2026-12-13T17:48:11.778Z"
       }
     },
     "android-networking-retrofit-okhttp": {
@@ -1747,12 +1839,18 @@
       },
       "bundleHash": "8cb3647f71f6904752a1681eb575ea1fda35cf7d769834b4034b9f52ac0d146e",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T16:31:32.340Z"
+        "summary": "The skill is ordinary Android networking documentation covering Retrofit and OkHttp patterns, with no injection, exfiltration, hidden content, or destructive commands found.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:48:12.075Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The skill is ordinary Android networking documentation covering Retrofit and OkHttp patterns, with no injection, exfiltration, hidden content, or destructive commands found.",
+        "checkedAt": "2026-12-13T17:48:12.075Z"
       }
     },
     "android-testing-unit": {
@@ -1777,12 +1875,18 @@
       },
       "bundleHash": "7848ad8738bc5a20458ff3b60a520aae13d509c097354dfa07244952c7472bcd",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T16:31:32.343Z"
+        "summary": "The skill is ordinary Android unit-testing documentation with standard Gradle commands, official references, and no hidden instructions, secrets, or exfiltration.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:48:11.992Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The skill is ordinary Android unit-testing documentation with standard Gradle commands, official references, and no hidden instructions, secrets, or exfiltration.",
+        "checkedAt": "2026-12-13T17:48:11.992Z"
       }
     },
     "tanstack-start": {
@@ -1797,12 +1901,18 @@
       },
       "bundleHash": "f47de2d4c3d9b734ba09f5a092536d6fdec9f140f6495c9b094125f43a4e13a1",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T16:31:33.494Z"
+        "summary": "The TanStack Start skill is ordinary framework documentation with standard server function, middleware, routing, and deployment examples and no injection, exfiltration, or hidden content.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:48:12.792Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The TanStack Start skill is ordinary framework documentation with standard server function, middleware, routing, and deployment examples and no injection, exfiltration, or hidden content.",
+        "checkedAt": "2026-12-13T17:48:12.792Z"
       }
     },
     "chrome-extension-development": {
@@ -2151,12 +2261,18 @@
       },
       "bundleHash": "f9b2eaa81da111c10365b797cd4969721c3440a3d92242bcb8b3de413207d248",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:41:39.216Z"
+        "summary": "The clerk-nuxt-patterns skill is ordinary Clerk/Nuxt developer documentation with setup, middleware, composable, and server route examples and no hidden instructions, exfiltration, or deceptive content.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:50:26.391Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The clerk-nuxt-patterns skill is ordinary Clerk/Nuxt developer documentation with setup, middleware, composable, and server route examples and no hidden instructions, exfiltration, or deceptive content.",
+        "checkedAt": "2026-12-13T17:50:26.391Z"
       }
     },
     "clerk-vue-patterns": {
@@ -2191,12 +2307,18 @@
       },
       "bundleHash": "ae6de396656aa42643152ebd24f9739d3add86830be843b5414f755c2db3c542",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:41:39.219Z"
+        "summary": "The clerk-vue-patterns skill is ordinary Clerk Vue SDK documentation with standard composables, router guards, and Pinia integration examples and no hidden instructions, exfiltration, or security-disabling commands.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:50:21.010Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The clerk-vue-patterns skill is ordinary Clerk Vue SDK documentation with standard composables, router guards, and Pinia integration examples and no hidden instructions, exfiltration, or security-disabling commands.",
+        "checkedAt": "2026-12-13T17:50:21.010Z"
       }
     },
     "clerk-react-patterns": {
@@ -2233,12 +2355,18 @@
       },
       "bundleHash": "456206a8bb6f71bb66225fd41844eb9c7f2ee00d58e2d4f39505dea40a8df4a4",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:41:39.222Z"
+        "summary": "The clerk-react-patterns skill is ordinary Clerk React SPA documentation and template code with no prompt injection, exfiltration, hidden content, or destructive commands.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:50:21.469Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The clerk-react-patterns skill is ordinary Clerk React SPA documentation and template code with no prompt injection, exfiltration, hidden content, or destructive commands.",
+        "checkedAt": "2026-12-13T17:50:21.469Z"
       }
     },
     "clerk-astro-patterns": {
@@ -2457,12 +2585,18 @@
       },
       "bundleHash": "c6d3a2c58315e2cdcac31586a8b23117d4b8fd07b266bda3b6ffd0fdf84b15c4",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:41:39.238Z"
+        "summary": "This is ordinary Clerk Swift/iOS integration documentation with no prompt injection, exfiltration, hidden code, or destructive commands; its only unusual elements are heavy process requirements and 'agent-internal' analysis that is not written to project files.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:50:27.876Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "This is ordinary Clerk Swift/iOS integration documentation with no prompt injection, exfiltration, hidden code, or destructive commands; its only unusual elements are heavy process requirements and 'agent-internal' analysis that is not written to project files.",
+        "checkedAt": "2026-12-13T17:50:27.876Z"
       }
     },
     "clerk-android": {
@@ -2481,12 +2615,18 @@
       },
       "bundleHash": "31dc9568449a4b4bb8228953f9b9b46682e43031f5a7f4b39c155aebb5447544",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:41:39.240Z"
+        "summary": "This is a benign, documentation-style skill for implementing Clerk authentication in native Android projects, with no injection, exfiltration, or hidden content found.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:50:25.529Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "This is a benign, documentation-style skill for implementing Clerk authentication in native Android projects, with no injection, exfiltration, or hidden content found.",
+        "checkedAt": "2026-12-13T17:50:25.529Z"
       }
     },
     "turborepo": {
@@ -3665,12 +3805,18 @@
       },
       "bundleHash": "e7100a83d3cfbcec1322c9eff5c8aabab08550ff8808fe444bc674545c8a176b",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:42:35.309Z"
+        "summary": "The skill is ordinary developer documentation for running and configuring the oxlint linter, with no injection, exfiltration, or hidden content found.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:22.899Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The skill is ordinary developer documentation for running and configuring the oxlint linter, with no injection, exfiltration, or hidden content found.",
+        "checkedAt": "2026-12-13T17:49:22.899Z"
       }
     },
     "gsap-core": {
@@ -3685,12 +3831,18 @@
       },
       "bundleHash": "e48283d0386774f816bc3445165c4f4f440507eb42d45aa34781a8373d2ff1c4",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:42:36.069Z"
+        "summary": "This is ordinary GSAP core API documentation covering tweens, eases, stagger, matchMedia and reduced-motion guidance, with no prompt injection, exfiltration, or hidden code found.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:21.399Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "This is ordinary GSAP core API documentation covering tweens, eases, stagger, matchMedia and reduced-motion guidance, with no prompt injection, exfiltration, or hidden code found.",
+        "checkedAt": "2026-12-13T17:49:21.399Z"
       }
     },
     "gsap-scrolltrigger": {
@@ -3705,12 +3857,18 @@
       },
       "bundleHash": "8b45aba1304ca0197a4f440a3421b059ac03b926c0829d51c14caaf46f2f47c3",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:42:36.069Z"
+        "summary": "This is an ordinary GSAP ScrollTrigger documentation skill with no prompt injection, exfiltration, hidden content, or harmful commands; the only issue is a minor code typo (Max.max) in the horizontal scroll example.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:33.341Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "This is an ordinary GSAP ScrollTrigger documentation skill with no prompt injection, exfiltration, hidden content, or harmful commands; the only issue is a minor code typo (Max.max) in the horizontal scroll example.",
+        "checkedAt": "2026-12-13T17:49:33.341Z"
       }
     },
     "gsap-performance": {
@@ -3725,12 +3883,18 @@
       },
       "bundleHash": "5b07e939fd6eb24d998e13d1aad24b3d6ecde4a131a9393e45eff056917fd319",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:42:36.070Z"
+        "summary": "This is ordinary GSAP performance documentation with no prompt injection, exfiltration, hidden content, or harmful commands.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:22.669Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "This is ordinary GSAP performance documentation with no prompt injection, exfiltration, hidden content, or harmful commands.",
+        "checkedAt": "2026-12-13T17:49:22.669Z"
       }
     },
     "gsap-plugins": {
@@ -3765,12 +3929,18 @@
       },
       "bundleHash": "f358230f289a063766bdca35290866790065f067e31cc477733e4cb3ee06a6c2",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:42:36.071Z"
+        "summary": "This is ordinary official GSAP timeline documentation with usage examples and best practices, containing no prompt injection, exfiltration, hidden content, or destructive instructions.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:28.621Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "This is ordinary official GSAP timeline documentation with usage examples and best practices, containing no prompt injection, exfiltration, hidden content, or destructive instructions.",
+        "checkedAt": "2026-12-13T17:49:28.621Z"
       }
     },
     "gsap-utils": {
@@ -3785,12 +3955,18 @@
       },
       "bundleHash": "4bc9e220b816f74547d770f73a2878e86df035f42e445c1e98875dd9793fe927",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:42:36.072Z"
+        "summary": "The gsap-utils skill is ordinary GSAP API documentation with no prompt injection, exfiltration, hidden content, or destructive commands.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:29.393Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The gsap-utils skill is ordinary GSAP API documentation with no prompt injection, exfiltration, hidden content, or destructive commands.",
+        "checkedAt": "2026-12-13T17:49:29.393Z"
       }
     },
     "gsap-frameworks": {
@@ -3825,12 +4001,18 @@
       },
       "bundleHash": "980d520d22a964fa0ceea60f14f4f92bca47f263d80504049808ced8a7a10849",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:42:36.073Z"
+        "summary": "The skill is ordinary GSAP and React documentation covering useGSAP, refs, cleanup and SSR guidance, with no prompt injection, exfiltration, hidden content or destructive commands found.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:29.093Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The skill is ordinary GSAP and React documentation covering useGSAP, refs, cleanup and SSR guidance, with no prompt injection, exfiltration, hidden content or destructive commands found.",
+        "checkedAt": "2026-12-13T17:49:29.093Z"
       }
     },
     "threejs-animation": {
@@ -3845,12 +4027,18 @@
       },
       "bundleHash": "b3b6365653ff318a55181814db0e779ceb097c0c07d8f1442c836a9cfc9e93f4",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:42:36.731Z"
+        "summary": "This is an ordinary Three.js animation reference document with code examples and no hidden instructions, exfiltration, or malicious content.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:30.541Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "This is an ordinary Three.js animation reference document with code examples and no hidden instructions, exfiltration, or malicious content.",
+        "checkedAt": "2026-12-13T17:49:30.541Z"
       }
     },
     "threejs-fundamentals": {
@@ -3865,12 +4053,18 @@
       },
       "bundleHash": "4bebfd12aefa07b80874b556a45013f717553a69070fcafe51c37a7eb2ae55b0",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:42:36.732Z"
+        "summary": "This is an ordinary Three.js fundamentals reference document with standard setup code, API documentation, and performance tips, with no prompt injection, exfiltration, or hidden content found.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:33.232Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "This is an ordinary Three.js fundamentals reference document with standard setup code, API documentation, and performance tips, with no prompt injection, exfiltration, or hidden content found.",
+        "checkedAt": "2026-12-13T17:49:33.232Z"
       }
     },
     "threejs-shaders": {
@@ -3885,12 +4079,18 @@
       },
       "bundleHash": "6aa9d9d7da431e6f90a8726e44cba19a6202237d0cfeb7638e388573602fd511",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:42:36.733Z"
+        "summary": "This is an ordinary Three.js shader documentation file with GLSL examples, uniforms, and usage patterns, containing no prompt injection, exfiltration, hidden code, or destructive commands.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:36.644Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "This is an ordinary Three.js shader documentation file with GLSL examples, uniforms, and usage patterns, containing no prompt injection, exfiltration, hidden code, or destructive commands.",
+        "checkedAt": "2026-12-13T17:49:36.644Z"
       }
     },
     "threejs-geometry": {
@@ -3905,12 +4105,18 @@
       },
       "bundleHash": "9fd3b2b040e297ba391da0e1d916c8567e63bb6f4b45ef757065bc5042f272b7",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:42:36.733Z"
+        "summary": "This is an ordinary Three.js geometry reference document with code examples and no hidden instructions, exfiltration, or security-relevant commands.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:39.410Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "This is an ordinary Three.js geometry reference document with code examples and no hidden instructions, exfiltration, or security-relevant commands.",
+        "checkedAt": "2026-12-13T17:49:39.410Z"
       }
     },
     "threejs-interaction": {
@@ -3925,12 +4131,18 @@
       },
       "bundleHash": "e4ee9b39dcf4f9f596d0bfd39f730547078089f7dfdfac8a6a5cf07e8ee238be",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:42:36.734Z"
+        "summary": "This is an ordinary Three.js interaction documentation skill covering raycasting, camera controls, and input handling with no hidden instructions, exfiltration, or malicious code.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:33.773Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "This is an ordinary Three.js interaction documentation skill covering raycasting, camera controls, and input handling with no hidden instructions, exfiltration, or malicious code.",
+        "checkedAt": "2026-12-13T17:49:33.773Z"
       }
     },
     "threejs-materials": {
@@ -3945,12 +4157,18 @@
       },
       "bundleHash": "0a87c2d46accaea38397f27c7ecde359673a5c34748be15c117f8468ec4b8c2b",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:42:36.734Z"
+        "summary": "This is an ordinary Three.js materials reference document with no prompt injection, exfiltration, hidden content, or dangerous commands.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:41.796Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "This is an ordinary Three.js materials reference document with no prompt injection, exfiltration, hidden content, or dangerous commands.",
+        "checkedAt": "2026-12-13T17:49:41.796Z"
       }
     },
     "threejs-postprocessing": {
@@ -3965,12 +4183,18 @@
       },
       "bundleHash": "1474dd9d0cf9e9953812cdf6194d55135dfe1352b948f3c23a355bf9d096c998",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:42:36.735Z"
+        "summary": "This Three.js post-processing skill is ordinary developer documentation covering EffectComposer, bloom, DOF, and custom shader passes, with no hidden instructions, exfiltration, or malicious code found.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:39.290Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "This Three.js post-processing skill is ordinary developer documentation covering EffectComposer, bloom, DOF, and custom shader passes, with no hidden instructions, exfiltration, or malicious code found.",
+        "checkedAt": "2026-12-13T17:49:39.290Z"
       }
     },
     "threejs-lighting": {
@@ -3985,12 +4209,18 @@
       },
       "bundleHash": "d341fa3200c4866cf6bbe21b76171f793d4b2813897862f83c9eeed0b5d33b86",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:42:36.735Z"
+        "summary": "This is an ordinary Three.js lighting documentation skill with no prompt injection, exfiltration, hidden content, or destructive commands found.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:33.987Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "This is an ordinary Three.js lighting documentation skill with no prompt injection, exfiltration, hidden content, or destructive commands found.",
+        "checkedAt": "2026-12-13T17:49:33.987Z"
       }
     },
     "threejs-textures": {
@@ -4005,12 +4235,18 @@
       },
       "bundleHash": "05f489c5a53847693b19248409e9ac790e73acdfd8e22bf46c0613b2b19ed74e",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:42:36.736Z"
+        "summary": "This is an ordinary Three.js textures reference document with standard loading, configuration, and rendering examples and no hidden instructions, exfiltration, or security-disabling content.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:36.094Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "This is an ordinary Three.js textures reference document with standard loading, configuration, and rendering examples and no hidden instructions, exfiltration, or security-disabling content.",
+        "checkedAt": "2026-12-13T17:49:36.094Z"
       }
     },
     "threejs-loaders": {
@@ -4025,12 +4261,18 @@
       },
       "bundleHash": "e1ea488e282566fba0be2e25997ae1e09b150c4b1ce0db4bda3dd68be6ebae21",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:42:36.736Z"
+        "summary": "This is an ordinary Three.js asset loading reference with standard GLTF, texture, and async loading examples and no hidden instructions, exfiltration, or malicious code.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:36.529Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "This is an ordinary Three.js asset loading reference with standard GLTF, texture, and async loading examples and no hidden instructions, exfiltration, or malicious code.",
+        "checkedAt": "2026-12-13T17:49:36.529Z"
       }
     },
     "nodejs-best-practices": {
@@ -4567,12 +4809,18 @@
       },
       "bundleHash": "966d266801cce0b8d9039cb77a85249e8f318148be5ae5cbac09e45175b7fe5e",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:43:41.549Z"
+        "summary": "The java-docs skill is ordinary Javadoc style guidance with no prompt injection, exfiltration, or hidden content.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:39.202Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The java-docs skill is ordinary Javadoc style guidance with no prompt injection, exfiltration, or hidden content.",
+        "checkedAt": "2026-12-13T17:49:39.202Z"
       }
     },
     "java-springboot": {
@@ -4587,12 +4835,18 @@
       },
       "bundleHash": "0947c4f2c304d6897abc063e3ad53dc5a0ba4525d12fa5019a39b8ec5e31d8d5",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:43:41.558Z"
+        "summary": "The skill is ordinary Spring Boot best-practices documentation with no prompt injection, exfiltration, or hidden content.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:38.648Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The skill is ordinary Spring Boot best-practices documentation with no prompt injection, exfiltration, or hidden content.",
+        "checkedAt": "2026-12-13T17:49:38.648Z"
       }
     },
     "dotnet-best-practices": {
@@ -4607,12 +4861,18 @@
       },
       "bundleHash": "98bd60f0529ffbb6b6319e61e952ce11ae9deb99106212d1070007bc8ae6708f",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:43:41.567Z"
+        "summary": "The skill is ordinary .NET/C# best-practices guidance with no prompt injection, exfiltration, hidden content, or destructive commands.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:39.119Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The skill is ordinary .NET/C# best-practices guidance with no prompt injection, exfiltration, hidden content, or destructive commands.",
+        "checkedAt": "2026-12-13T17:49:39.119Z"
       }
     },
     "dotnet-design-pattern-review": {
@@ -4627,12 +4887,18 @@
       },
       "bundleHash": "60e201c6f3bd2832ed3834a8bb75143b2e6647e6026c5cbdad62f7706700c496",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:43:41.576Z"
+        "summary": "The skill is an ordinary .NET code review checklist covering design patterns, architecture, and best practices with no hidden instructions, exfiltration, or destructive commands.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:41.773Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The skill is an ordinary .NET code review checklist covering design patterns, architecture, and best practices with no hidden instructions, exfiltration, or destructive commands.",
+        "checkedAt": "2026-12-13T17:49:41.773Z"
       }
     },
     "dotnet-upgrade": {
@@ -4647,12 +4913,18 @@
       },
       "bundleHash": "77925fe0898ceeab04c574390815e7500a2426a26036a357325ce751f23cce71",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:43:41.586Z"
+        "summary": "The dotnet-upgrade skill is a plain Markdown list of benign .NET upgrade prompts with no hidden content, exfiltration, or instructions to deceive or bypass the user.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:41.383Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The dotnet-upgrade skill is a plain Markdown list of benign .NET upgrade prompts with no hidden content, exfiltration, or instructions to deceive or bypass the user.",
+        "checkedAt": "2026-12-13T17:49:41.383Z"
       }
     },
     "csharp-xunit": {
@@ -4667,12 +4939,18 @@
       },
       "bundleHash": "808c2d86afd16bccaba5f6d499361eb1da4d3e687a3305aa376ad4d40382e27d",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:43:41.595Z"
+        "summary": "The csharp-xunit skill is ordinary XUnit best-practices documentation with no prompt injection, exfiltration, hidden content, or destructive commands.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:41.089Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The csharp-xunit skill is ordinary XUnit best-practices documentation with no prompt injection, exfiltration, hidden content, or destructive commands.",
+        "checkedAt": "2026-12-13T17:49:41.089Z"
       }
     },
     "csharp-async": {
@@ -4687,12 +4965,18 @@
       },
       "bundleHash": "213d4b0921836fdf1ea3d218bc3625f48d149463f9bc765aac0eb343f31cfe37",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:43:41.604Z"
+        "summary": "The skill is ordinary C# async programming guidance with no prompt injection, exfiltration, hidden content, or destructive instructions.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:44.387Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The skill is ordinary C# async programming guidance with no prompt injection, exfiltration, hidden content, or destructive instructions.",
+        "checkedAt": "2026-12-13T17:49:44.388Z"
       }
     },
     "csharp-docs": {
@@ -4707,12 +4991,18 @@
       },
       "bundleHash": "03ba5f2f605625202803d1cc79353e10b4f3ff720b93992aeecc8d88a1e44720",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:43:41.614Z"
+        "summary": "This skill is ordinary C# XML documentation guidance with no prompt injection, exfiltration, or hidden content.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:40.705Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "This skill is ordinary C# XML documentation guidance with no prompt injection, exfiltration, or hidden content.",
+        "checkedAt": "2026-12-13T17:49:40.705Z"
       }
     },
     "csharp-nunit": {
@@ -4727,12 +5017,18 @@
       },
       "bundleHash": "0493f7b95a519b13685335a32c9ff86e4eaca53e44a4f6795d11f72f899c683d",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:43:41.623Z"
+        "summary": "The csharp-nunit skill is ordinary NUnit testing documentation with no prompt injection, exfiltration, or hidden content.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:42.069Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The csharp-nunit skill is ordinary NUnit testing documentation with no prompt injection, exfiltration, or hidden content.",
+        "checkedAt": "2026-12-13T17:49:42.069Z"
       }
     },
     "csharp-mstest": {
@@ -4747,12 +5043,18 @@
       },
       "bundleHash": "abb51cb248cb42f92716dc6568da8c33a9ea23af9a34155ef3ba156a61d9693d",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:43:41.632Z"
+        "summary": "This is an ordinary MSTest best-practices guide with C# examples and no prompt injection, exfiltration, or hidden or destructive content.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:42.202Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "This is an ordinary MSTest best-practices guide with C# examples and no prompt injection, exfiltration, or hidden or destructive content.",
+        "checkedAt": "2026-12-13T17:49:42.202Z"
       }
     },
     "csharp-tunit": {
@@ -4767,12 +5069,18 @@
       },
       "bundleHash": "5c6139f8cf75687df89a7c8c8fe8834676ffb496b632433973c84e128b52c2f6",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:43:41.641Z"
+        "summary": "Ordinary TUnit testing best-practices documentation with no injection, exfiltration, hidden content, or destructive commands.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:43.904Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "Ordinary TUnit testing best-practices documentation with no injection, exfiltration, hidden content, or destructive commands.",
+        "checkedAt": "2026-12-13T17:49:43.904Z"
       }
     },
     "containerize-aspnetcore": {
@@ -4787,12 +5095,18 @@
       },
       "bundleHash": "6d065b998b00174b1600c51496e67d4917ba8b853d9965d1c2b0c0e05767d459",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:43:41.650Z"
+        "summary": "This is a standard ASP.NET Core containerization guide with a conventional multi-stage Dockerfile template and no hidden, obfuscated, exfiltrating, or deceptive content.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:44.547Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "This is a standard ASP.NET Core containerization guide with a conventional multi-stage Dockerfile template and no hidden, obfuscated, exfiltrating, or deceptive content.",
+        "checkedAt": "2026-12-13T17:49:44.547Z"
       }
     },
     "fluentui-blazor": {
@@ -4815,12 +5129,18 @@
       },
       "bundleHash": "ab8ee356b9ddf08a2e46e3e4dfbee2fb0e7e9860d730daef8342610715fbeea6",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:43:41.660Z"
+        "summary": "The skill is ordinary developer documentation for the Fluent UI Blazor library with no prompt injection, exfiltration, hidden content, or destructive commands found.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:50:21.348Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The skill is ordinary developer documentation for the Fluent UI Blazor library with no prompt injection, exfiltration, hidden content, or destructive commands found.",
+        "checkedAt": "2026-12-13T17:50:21.348Z"
       }
     },
     "aspnet-minimal-api-openapi": {
@@ -4835,12 +5155,18 @@
       },
       "bundleHash": "50a7413d2fd148aea2a733bcd26ee57939b792c016824821f73816319fea0a28",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:43:41.669Z"
+        "summary": "The skill is ordinary ASP.NET Minimal API and OpenAPI documentation guidance with no injection, exfiltration, or hidden content.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:50:02.553Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The skill is ordinary ASP.NET Minimal API and OpenAPI documentation guidance with no injection, exfiltration, or hidden content.",
+        "checkedAt": "2026-12-13T17:50:02.553Z"
       }
     },
     "prisma-database-setup": {
@@ -5081,12 +5407,18 @@
       },
       "bundleHash": "2173a5225be78c1392ec157dbb1bcfaf8c206aa36f0df35bad5af9461e386dd6",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:43:52.074Z"
+        "summary": "The pydantic skill is ordinary Python validation documentation with no prompt injection, hidden content, data exfiltration, or destructive commands.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:50:03.638Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The pydantic skill is ordinary Python validation documentation with no prompt injection, hidden content, data exfiltration, or destructive commands.",
+        "checkedAt": "2026-12-13T17:50:03.638Z"
       }
     },
     "tauri-v2": {
@@ -5115,12 +5447,18 @@
       },
       "bundleHash": "2a14a5e08e521136f42265bf52cc297e49c5d877ecd4179b563ad85957bbbc07",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-18T04:04:35.602Z"
+        "summary": "The Tauri v2 skill files read as ordinary developer documentation covering commands, capabilities, IPC, plugins, and signing, with no injected instructions, exfiltration, obfuscation, or deceptive agent behavior found.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:44.363Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The Tauri v2 skill files read as ordinary developer documentation covering commands, capabilities, IPC, plugins, and signing, with no injected instructions, exfiltration, obfuscation, or deceptive agent behavior found.",
+        "checkedAt": "2026-12-13T17:49:44.363Z"
       }
     },
     "rust-best-practices": {
@@ -5339,12 +5677,18 @@
       },
       "bundleHash": "e2186958e5490c40ed7365eeb56e8c1312caf5d45e5f0c4ccd26d7f4df6cf317",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:43:58.305Z"
+        "summary": "Ordinary TDD and Rails testing documentation with no prompt injection, exfiltration, hidden commands, or obfuscated content; the strict tone is typical of process guidance rather than an attack.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:53.049Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "Ordinary TDD and Rails testing documentation with no prompt injection, exfiltration, hidden commands, or obfuscated content; the strict tone is typical of process guidance rather than an attack.",
+        "checkedAt": "2026-12-13T17:49:53.049Z"
       }
     },
     "ruby-on-rails-best-practices": {
@@ -5391,12 +5735,18 @@
       },
       "bundleHash": "6d781efda2468d3858da9722a0e018789ccfd3a2e23c9e5f4c13d98c071608b3",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:43:59.255Z"
+        "summary": "The skill files are ordinary Rails developer documentation with coding conventions and examples, containing no prompt injection, exfiltration, or hidden payloads.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:49.306Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The skill files are ordinary Rails developer documentation with coding conventions and examples, containing no prompt injection, exfiltration, or hidden payloads.",
+        "checkedAt": "2026-12-13T17:49:49.306Z"
       }
     },
     "rails-upgrade": {
@@ -9651,12 +10001,18 @@
       },
       "bundleHash": "5c60454ab82414c1dbd54ec3829a0edfdcff31aa9f5a86c8d6990879f8128890",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:44:04.473Z"
+        "summary": "Skill is a standard developer guide for generating Sorbet inline type signatures with a tracking file, validation via srb tc, and a Sorbet syntax reference; no prompt injection, exfiltration, or hidden payloads found.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:56.281Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "Skill is a standard developer guide for generating Sorbet inline type signatures with a tracking file, validation via srb tc, and a Sorbet syntax reference; no prompt injection, exfiltration, or hidden payloads found.",
+        "checkedAt": "2026-12-13T17:49:56.281Z"
       }
     },
     "flask-api-development": {
@@ -9687,12 +10043,18 @@
       },
       "bundleHash": "707780fafc8ffeb6d5383b8ebef0ca7298ab9e9d15ff4b5d4d5aa6588848d523",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:44:09.365Z"
+        "summary": "This is an ordinary Flask API development guide with standard routing, SQLAlchemy, and JWT examples; it has some weak defaults such as a fallback dev JWT secret and debug mode, but no malicious or hidden content.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:50:04.164Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "This is an ordinary Flask API development guide with standard routing, SQLAlchemy, and JWT examples; it has some weak defaults such as a fallback dev JWT secret and debug mode, but no malicious or hidden content.",
+        "checkedAt": "2026-12-13T17:50:04.164Z"
       }
     },
     "nodejs-express-server": {
@@ -9723,12 +10085,26 @@
       },
       "bundleHash": "b15b3e6dda23d3f3c230285a122de9df3aabae6408dc2bd52038445e60ba745e",
       "review": {
-        "status": "pending",
-        "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:44:09.380Z"
+        "status": "flagged",
+        "flags": [
+          "The PATCH /api/users/:id example lets any authenticated user change any user's role (no ownership or admin check).",
+          "The login example returns different errors for unknown user and wrong password, which allows account enumeration.",
+          "The examples use sequelize.sync({ alter: true }), which changes the database schema automatically."
+        ],
+        "summary": "This is ordinary Express.js documentation with no injection, exfiltration or hidden behavior, though its example code contains authorization flaws that an agent could copy into a user's project.",
+        "model": "claude-opus-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:50:09.892Z"
+      },
+      "securityCheck": {
+        "status": "warning",
+        "findings": [
+          "The PATCH /api/users/:id example lets any authenticated user change any user's role (no ownership or admin check).",
+          "The login example returns different errors for unknown user and wrong password, which allows account enumeration.",
+          "The examples use sequelize.sync({ alter: true }), which changes the database schema automatically."
+        ],
+        "summary": "This is ordinary Express.js documentation with no injection, exfiltration or hidden behavior, though its example code contains authorization flaws that an agent could copy into a user's project.",
+        "checkedAt": "2026-12-13T17:50:09.892Z"
       }
     },
     "sqlalchemy-alembic-expert-best-practices-code-review": {
@@ -9759,12 +10135,18 @@
       },
       "bundleHash": "fe76e624bdfe84923c1a3e03f54d23d1c6216c21aa43dd7a2c06b09a93b5bb39",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:44:10.376Z"
+        "summary": "The skill is ordinary SQLAlchemy and Alembic best-practice documentation with no injection, exfiltration, or hidden content.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:50:02.660Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The skill is ordinary SQLAlchemy and Alembic best-practice documentation with no injection, exfiltration, or hidden content.",
+        "checkedAt": "2026-12-13T17:50:02.660Z"
       }
     },
     "pandas-data-analysis": {
@@ -9785,12 +10167,18 @@
       },
       "bundleHash": "612eb33d227296b4bdd0ca62785b2e31124a92adf5f40b730b0cf3713adc6f04",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:44:11.115Z"
+        "summary": "Ordinary Pandas/NumPy/Matplotlib tutorial skill with benign reference files and a helper script that only prints JSON, with no prompt injection, exfiltration, or hidden content found.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:50:20.633Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "Ordinary Pandas/NumPy/Matplotlib tutorial skill with benign reference files and a helper script that only prints JSON, with no prompt injection, exfiltration, or hidden content found.",
+        "checkedAt": "2026-12-13T17:50:20.633Z"
       }
     },
     "machine-learning": {
@@ -9815,12 +10203,18 @@
       },
       "bundleHash": "2381439c0d230fad40ead759b6820ecf58f189c4dfc0f446369fea93cfec40ff",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:44:11.117Z"
+        "summary": "The machine-learning skill files are ordinary developer documentation, configuration, and a benign validation script with no injection, exfiltration, or hidden content found.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:50:28.689Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The machine-learning skill files are ordinary developer documentation, configuration, and a benign validation script with no injection, exfiltration, or hidden content found.",
+        "checkedAt": "2026-12-13T17:50:28.689Z"
       }
     },
     "scikit-learn": {
@@ -9851,12 +10245,18 @@
       },
       "bundleHash": "85906cd4a73ba484bd09c678de077fa1423ce1ccce59d939f9ff95ee41577341",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:44:26.924Z"
+        "summary": "The scikit-learn skill and its reference files are ordinary developer documentation with standard ML code examples and no exfiltration, hidden instructions, or security-disabling commands.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:50:14.127Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The scikit-learn skill and its reference files are ordinary developer documentation with standard ML code examples and no exfiltration, hidden instructions, or security-disabling commands.",
+        "checkedAt": "2026-12-13T17:50:14.127Z"
       }
     },
     "senior-data-scientist": {
@@ -9883,12 +10283,18 @@
       },
       "bundleHash": "e221c094ccf0de522e17582aaa026e3443d12199e6460b483fda2ce2c1548ce7",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:44:26.946Z"
+        "summary": "The skill is generic, boilerplate documentation with stub Python scripts that perform no network, file, or secret access, so no security concerns were found; it does reference a --deploy flag that the scripts do not implement, which is a quality issue rather than a security one.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:50:22.505Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The skill is generic, boilerplate documentation with stub Python scripts that perform no network, file, or secret access, so no security concerns were found; it does reference a --deploy flag that the scripts do not implement, which is a quality issue rather than a security one.",
+        "checkedAt": "2026-12-13T17:50:22.505Z"
       }
     },
     "tailwind-v4-shadcn": {
@@ -9951,12 +10357,18 @@
       },
       "bundleHash": "1158a4910694206be05c820faca73de932bcbdd23f12fb98897f859b61cb7005",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-17T22:44:43.641Z"
+        "summary": "The skill is ordinary developer documentation describing the React Three Fiber renderer for json-render, with no injection, exfiltration, or hidden content found.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:50:25.685Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The skill is ordinary developer documentation describing the React Three Fiber renderer for json-render, with no injection, exfiltration, or hidden content found.",
+        "checkedAt": "2026-12-13T17:50:25.685Z"
       }
     },
     "frontend-design": {
@@ -10207,12 +10619,18 @@
       },
       "bundleHash": "502eb06700e2c3cb1bd7f710860528f72281320bd5171a2087b05a090b573dc1",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-18T04:01:40.264Z"
+        "summary": "Ordinary React and Next.js performance guidance documentation with code examples and references; no prompt injection, exfiltration, or hidden content found.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:48:09.490Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "Ordinary React and Next.js performance guidance documentation with code examples and references; no prompt injection, exfiltration, or hidden content found.",
+        "checkedAt": "2026-12-13T17:48:09.490Z"
       }
     },
     "composition-patterns": {
@@ -10253,12 +10671,18 @@
       },
       "bundleHash": "c124390cc3441844903ada94cb5820b23d922f2d0ad34e01e029e410197c8a32",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-18T04:01:40.266Z"
+        "summary": "This is an ordinary React composition-patterns documentation skill with no prompt injection, exfiltration, hidden code, or destructive commands found.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:48:09.391Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "This is an ordinary React composition-patterns documentation skill with no prompt injection, exfiltration, hidden code, or destructive commands found.",
+        "checkedAt": "2026-12-13T17:48:09.391Z"
       }
     },
     "reference-core": {
@@ -11575,12 +11999,18 @@
       },
       "bundleHash": "a0e0265fb534369d95944a58ab25159b7838f62abdcd86afa2266d69b3309561",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-18T04:03:31.510Z"
+        "summary": "Skill is a large, ordinary Cloudflare product reference (docs, configuration, API examples) with no prompt injection, exfiltration, hidden content, or malicious commands; the only notable item is an instruction to rerun deploys with escalated sandbox permissions, which is a mild but expected workflow note.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:48:14.640Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "Skill is a large, ordinary Cloudflare product reference (docs, configuration, API examples) with no prompt injection, exfiltration, hidden content, or malicious commands; the only notable item is an instruction to rerun deploys with escalated sandbox permissions, which is a mild but expected workflow note.",
+        "checkedAt": "2026-12-13T17:48:14.640Z"
       }
     },
     "aspnet-core": {
@@ -11627,12 +12057,18 @@
       },
       "bundleHash": "72fda9e92872cc972eb09648c84258c0cb2143874928c80b087ceddbf8171cb5",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-18T04:03:31.516Z"
+        "summary": "Skill is a benign ASP.NET Core development guide with standard Microsoft-documented references, Apache-2.0 license, and no prompt injection, exfiltration, or hidden payloads.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:30.415Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "Skill is a benign ASP.NET Core development guide with standard Microsoft-documented references, Apache-2.0 license, and no prompt injection, exfiltration, or hidden payloads.",
+        "checkedAt": "2026-12-13T17:49:30.415Z"
       }
     },
     "drizzle": {
@@ -11985,12 +12421,18 @@
       },
       "bundleHash": "049dccd2253c3fc0bf21fde5eb052e453c876388c3c6f4a18d0c00c60787cfbc",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-18T05:16:52.568Z"
+        "summary": "The skill is a standard Xcode build benchmarking and reporting workflow with local scripts that run xcodebuild and write reports, with no network exfiltration, obfuscation, or prompt-injection content found.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:26.750Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The skill is a standard Xcode build benchmarking and reporting workflow with local scripts that run xcodebuild and write reports, with no network exfiltration, obfuscation, or prompt-injection content found.",
+        "checkedAt": "2026-12-13T17:49:26.750Z"
       }
     },
     "swift-testing-expert": {
@@ -12025,12 +12467,18 @@
       },
       "bundleHash": "692098d2295d0df2f3331ffc24fd732bfcb46dbe508095887dfce3b0b3944f88",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-18T05:16:53.278Z"
+        "summary": "The skill is ordinary Swift Testing developer documentation with no prompt injection, data exfiltration, hidden code, or destructive commands.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:49:24.335Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The skill is ordinary Swift Testing developer documentation with no prompt injection, data exfiltration, hidden code, or destructive commands.",
+        "checkedAt": "2026-12-13T17:49:24.335Z"
       }
     },
     "core-data-expert": {
@@ -12075,12 +12523,18 @@
       },
       "bundleHash": "7e810e1acfb9605eb79179852aae8cb5207786cbadd4c7a53d19d7d0d69d6453",
       "review": {
-        "status": "pending",
+        "status": "approved",
         "flags": [],
-        "summary": "review skipped (--no-review)",
-        "model": "none",
-        "promptVersion": "1.0.0",
-        "reviewedAt": "2026-04-18T05:16:53.959Z"
+        "summary": "The skill is ordinary Core Data developer documentation covering stack setup, threading, migrations, batch operations, and CloudKit, with no prompt injection, exfiltration, hidden code, or destructive instructions found.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T17:50:08.378Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The skill is ordinary Core Data developer documentation covering stack setup, threading, migrations, batch operations, and CloudKit, with no prompt injection, exfiltration, hidden code, or destructive instructions found.",
+        "checkedAt": "2026-12-13T17:50:08.378Z"
       }
     },
     "pr_review": {

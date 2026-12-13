@@ -144,7 +144,8 @@ describe("manager lifecycle", () => {
     strictEqual(readFileSync(join(dir(), "SKILL.md"), "utf8"), before);
     strictEqual((await run(["update", "astro", "-y"])).installed, 1);
     strictEqual((await run(["doctor"])).counts.current, 1);
-    strictEqual((await run(["restore", "astro", "-y"])).installed, 1);
+    match((await run(["restore", "astro", "-y"], 1)).error, /--allow-pending/);
+    strictEqual((await run(["restore", "astro", "-y", "--allow-pending"])).installed, 1);
     strictEqual(readFileSync(join(dir(), "SKILL.md"), "utf8"), before);
     strictEqual((await run(["remove", "astro", "-y"])).removed.length, 1);
     ok(!existsSync(dir()));
@@ -181,8 +182,39 @@ describe("manager lifecycle", () => {
     bad.skills.astro.computedHash = "0".repeat(64);
     writeJson(tmp.path, "skills-lock.json", bad);
     rmSync(dir(), { recursive: true });
-    strictEqual((await run(args, 1)).failed, 1);
+    match((await run(args, 1)).error, /--allow-pending/);
+    strictEqual((await run([...args, "--allow-pending"], 1)).failed, 1);
     ok(!existsSync(dir()));
+  });
+  it("checks all reviews before writing and requires separate consent for each status", async (t) => {
+    const registry = loadRegistry()!.skills;
+    const original = registry.astro;
+    registry.astro = { ...original, review: { ...original.review, status: "pending" } };
+    t.after(() => {
+      registry.astro = original;
+    });
+    writePackageJson(tmp.path, { dependencies: { astro: "7.0.0" } });
+    match((await run(["--yes"], 1)).error, /astro.*--allow-pending/);
+    const args = ["add", "accessibility", "astro", "deploy-to-vercel", "-y"];
+    const preview = await run([...args, "--dry-run"]);
+    deepStrictEqual(preview.selected, args.slice(1, -1));
+    match((await run([...args, "--allow-warnings"], 1)).error, /astro.*--allow-pending/);
+    match((await run([...args, "--allow-pending"], 1)).error, /deploy-to-vercel.*--allow-warnings/);
+    ok(!existsSync(lock()));
+    ok(!existsSync(join(tmp.path, ".agents")));
+    strictEqual((await run([...args, "--allow-pending", "--allow-warnings"])).installed, 3);
+    strictEqual((await run(["remove", "astro", "-y"])).removed.length, 1);
+  });
+  it("checks warnings on frozen installs even with --yes", async () => {
+    const name = "deploy-to-vercel";
+    await run(["add", name, "-y", "--allow-warnings"]);
+    const path = join(tmp.path, ".agents/skills", name);
+    rmSync(path, { recursive: true });
+    const args = ["install", "--frozen-lockfile"];
+    match((await run(args, 1)).error, /--allow-warnings/);
+    match((await run([...args, "--yes"], 1)).error, /--allow-warnings/);
+    ok(!existsSync(path));
+    strictEqual((await run([...args, "--allow-warnings"])).installed, 1);
   });
   it("preserves unrelated lock entries and ignores external skills for updates", async () => {
     writeJson(tmp.path, "skills-lock.json", {
@@ -203,7 +235,7 @@ describe("manager lifecycle", () => {
     strictEqual(projectReport(tmp.path).broken.length, 1);
   });
   it("installs only manifest files and exposes scripts", async () => {
-    strictEqual((await run(["add", "deploy-to-vercel", "-y"])).installed, 1);
+    strictEqual((await run(["add", "deploy-to-vercel", "-y", "--allow-warnings"])).installed, 1);
     const skill = (await run(["audit"])).skills[0];
     strictEqual(skill.localScripts.length, 2);
     strictEqual(skill.localHash, skill.registryHash);

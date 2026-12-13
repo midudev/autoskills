@@ -77,7 +77,9 @@ function showHelp(log: Log) {
     --for <intent>            ${Object.keys(intents).join(", ")}
     --workspace <path>        Target a declared workspace
     -a, --agent <agents...>   Target specific agents
-    -y, --yes                 Apply without prompting
+    -y, --yes                 Apply without prompting (review checks still apply)
+    --allow-warnings          Accept skills with security warnings
+    --allow-pending           Accept bundles without a completed review
     --dry-run                 Preview without writing
     --json                    Machine-readable output
     --clear-cache             Delete cached downloads and rollback bundles
@@ -120,6 +122,8 @@ function parseArgs(argv: string[], cwd: string) {
         "--diff",
         "-y",
         "--yes",
+        "--allow-warnings",
+        "--allow-pending",
         "--json",
         "--minimal",
         "--dry-run",
@@ -726,6 +730,22 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
           ["recommended", "optional", "specialized"].indexOf(b.tier),
       );
   }
+  // A registry review covers only the exact bytes that were reviewed.
+  if (frozen || action === "restore") {
+    choices = choices.map((s) => {
+      const target = frozen ? s.lockedHash : s.previousHash;
+      if (target === s.registryHash) return s;
+      return {
+        ...s,
+        security: {
+          name: s.name,
+          status: "pending",
+          summary: "The registry review does not cover this bundle.",
+          findings: [],
+        },
+      };
+    });
+  }
   const blocked = choices.filter((s) => s.status === "modified" || s.status === "external");
   if (blocked.length && !["install", "apply"].includes(action))
     throw new Error(
@@ -820,14 +840,6 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
       ),
     );
     list(log, selected);
-    if (
-      interactive &&
-      action === "apply" &&
-      selected.some((s) => ["warning", "pending"].includes(s.security.status)) &&
-      (await ask("   Include skills with warnings or pending reviews? [y/N] ")).toLowerCase() !==
-        "y"
-    )
-      return;
   }
   if (action === "remove") {
     const ids = selected.map((s) => skillIdForPath(join(projectDir, ".agents", "skills", s.name)));
@@ -838,6 +850,21 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
         : `   Removed ${result.removed.length}. ${result.errors.map((e) => e.error).join(", ")}`,
     );
     return result.errors.length ? 1 : 0;
+  }
+  // Check the whole selection before writing any skill, including in frozen installs.
+  const approvals = [];
+  for (const [status, flag] of [
+    ["warning", "--allow-warnings"],
+    ["pending", "--allow-pending"],
+  ] as const) {
+    if (flags.has(flag)) continue;
+    const names = selected.filter((s) => s.security.status === status).map((s) => s.name);
+    if (names.length) approvals.push(names.join(", ") + " (" + flag + ")");
+  }
+  if (approvals.length) {
+    const message = "Review required before installing: " + approvals.join(", ");
+    if (!interactive) throw new Error(message);
+    if ((await ask("   " + message + ". Continue? [y/N] ")).toLowerCase() !== "y") return;
   }
   const start = Date.now();
   const result = await installAll(selected, agents, {

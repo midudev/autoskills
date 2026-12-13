@@ -15,7 +15,7 @@ import {
   scanInstalledSkills,
 } from "./inventory.ts";
 import type { InventoryOptions } from "./inventory.ts";
-import { installSkill } from "./installer.ts";
+import { installSkill, loadRegistry, securityCheckForSkillPath } from "./installer.ts";
 import type { InstallSecurityCheck } from "./installer.ts";
 import { dim, green, log, yellow } from "./colors.ts";
 
@@ -225,7 +225,11 @@ export function createDeskRequestListener(opts: DeskOptions) {
       }
 
       if (method === "POST" && path === "/api/install") {
-        const body = (await parseJsonBody(req)) as { skills?: unknown; agents?: unknown };
+        const body = (await parseJsonBody(req)) as {
+          skills?: unknown;
+          agents?: unknown;
+          acceptedReviews?: unknown;
+        };
         const skills = Array.isArray(body.skills)
           ? body.skills.filter(
               (skill): skill is string => typeof skill === "string" && skill.length > 0,
@@ -234,6 +238,21 @@ export function createDeskRequestListener(opts: DeskOptions) {
         if (skills.length === 0) {
           json(res, 400, { error: "skills required" });
           return;
+        }
+        const accepted = new Set(Array.isArray(body.acceptedReviews) ? body.acceptedReviews : []);
+        const registry = loadRegistry();
+        for (const skill of skills) {
+          const check = securityCheckForSkillPath(skill);
+          const entry = check && registry?.skills[check.name];
+          if (!entry || entry.skillPath !== skill) {
+            return json(res, 400, { error: "Unknown registry skill: " + skill });
+          }
+          if (
+            (check.status === "warning" || check.status === "pending") &&
+            !accepted.has(entry.bundleHash)
+          ) {
+            return json(res, 409, { error: "Review required before installing: " + skill });
+          }
         }
         const agents = Array.isArray(body.agents)
           ? body.agents.filter((agent): agent is string => typeof agent === "string")
