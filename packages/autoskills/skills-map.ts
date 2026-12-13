@@ -2,7 +2,7 @@
 
 export interface ConfigFileContentBlock {
   files?: string[];
-  patterns: string[];
+  patterns: (string | RegExp)[];
   scanGradleLayout?: boolean;
   scanDotNetLayout?: boolean;
 }
@@ -808,6 +808,20 @@ export const SKILLS_MAP: Technology[] = [
       "github/awesome-copilot/csharp-mstest",
       "github/awesome-copilot/csharp-tunit",
     ],
+  },
+  {
+    id: "winforms",
+    name: "Windows Forms",
+    detect: {
+      configFileContent: {
+        scanDotNetLayout: true,
+        patterns: [
+          /<UseWindowsForms(?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s*>\s*true\s*<\/UseWindowsForms\s*>/i,
+          /<Reference(?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s+Include\s*=\s*(["'])System\.Windows\.Forms(?:,[^"']*)?\1/i,
+        ],
+      },
+    },
+    skills: ["dotnet/skills/winforms-expert"],
   },
   {
     id: "aspnetcore",

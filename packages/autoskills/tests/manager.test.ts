@@ -27,6 +27,12 @@ describe("detector coverage", () => {
             [tech.id === "azure" ? "@azure/storage-blob" : "@aws-sdk/client-s3"]: "1.0.0",
           },
         });
+      else if (tech.id === "winforms")
+        writeFile(
+          tmp.path,
+          "App.csproj",
+          "<Project><UseWindowsForms>true</UseWindowsForms></Project>",
+        );
       else {
         const rule = Array.isArray(d.configFileContent)
           ? d.configFileContent[0]

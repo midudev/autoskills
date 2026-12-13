@@ -53,7 +53,7 @@ In this example, the testing preview suggests Playwright for the store. The mini
 - **Optional** skills cover extra tooling, patterns and related topics.
 - **Specialized** skills cover specific work such as migrations. Use `--for` with `testing`, `performance`, `accessibility`, `security` or `migration` to focus on one task.
 
-The [registry](https://autoskills.sh/#registry) lists 207 skills. Search by technology, skill name or author and filter by review status. The [detection map](./packages/autoskills/skills-map.ts) covers 94 technologies and 24 combinations.
+The [registry](https://autoskills.sh/#registry) lists 208 skills. Search by technology, skill name or author and filter by review status. The [detection map](./packages/autoskills/skills-map.ts) covers 95 technologies and 24 combinations.
 
 ## Manage installed skills
 

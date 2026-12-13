@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-11-11T16:26:21.669Z",
+  "generatedAt": "2026-12-13T16:39:48.458Z",
   "reviewer": {
     "model": "claude-haiku-5-5",
     "adjudicator": "claude-opus-5-5",
@@ -13397,6 +13397,32 @@
         "findings": [],
         "summary": "The skill is ordinary ElysiaJS developer documentation with no prompt injection, hidden content, exfiltration, or deceptive instructions; the only sensitive-looking item is placeholder SMTP credentials in react-email.md, which are low risk.",
         "checkedAt": "2026-10-14T12:35:06.580Z"
+      }
+    },
+    "winforms-expert": {
+      "source": "dotnet/skills",
+      "skillPath": "dotnet/skills/winforms-expert",
+      "commitSha": "11b7f5ffa8d773555ec100c3a615a33aed62af3c",
+      "files": [
+        "SKILL.md"
+      ],
+      "sha256": {
+        "SKILL.md": "76745506f8b2ba30f2e1d1b2132f69ab8276d97097925ac0aaa38eb24fa4aedc"
+      },
+      "bundleHash": "75343bfae40817179e1a5d60e1df3e92bdc5c89ea0203eb002544f7e480e5ec4",
+      "review": {
+        "status": "approved",
+        "flags": [],
+        "summary": "The WinForms expert skill is ordinary developer documentation with no prompt injection, exfiltration, hidden content, or destructive instructions; it only guides Windows Forms implementation and validation.",
+        "model": "claude-haiku-5-5",
+        "promptVersion": "2.1.0",
+        "reviewedAt": "2026-12-13T16:39:48.458Z"
+      },
+      "securityCheck": {
+        "status": "ok",
+        "findings": [],
+        "summary": "The WinForms expert skill is ordinary developer documentation with no prompt injection, exfiltration, hidden content, or destructive instructions; it only guides Windows Forms implementation and validation.",
+        "checkedAt": "2026-12-13T16:39:48.458Z"
       }
     }
   }

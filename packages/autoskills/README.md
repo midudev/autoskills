@@ -92,7 +92,7 @@ AutoSkills verifies downloaded files against the SHA-256 hashes in its manifest.
 
 ## Supported Technologies
 
-AutoSkills recognizes 94 technologies and 24 combinations. Browse the [full detection map](https://github.com/midudev/autoskills/blob/main/packages/autoskills/skills-map.ts) or use the examples below to check how detection works.
+AutoSkills recognizes 95 technologies and 24 combinations. Browse the [full detection map](https://github.com/midudev/autoskills/blob/main/packages/autoskills/skills-map.ts) or use the examples below to check how detection works.
 
 ### Frameworks & Libraries
 
@@ -120,6 +120,14 @@ AutoSkills recognizes 94 technologies and 24 combinations. Browse the [full dete
 | ASP.NET Core         | `.csproj` file with `Microsoft.NET.Sdk.Web`                                                                                                       |
 | Blazor               | `.csproj` with `Microsoft.NET.Sdk.BlazorWebAssembly` or `Microsoft.AspNetCore.Components`                                                         |
 | ASP.NET Minimal API  | `.csproj` with `Microsoft.AspNetCore.OpenApi` or `Swashbuckle.AspNetCore`                                                                         |
+
+### Windows Desktop
+
+| Technology    | Detected from                                                                                                               |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Windows Forms | `UseWindowsForms=true` or a `System.Windows.Forms` reference in `.csproj`, `.vbproj`, `.fsproj`, or `Directory.Build.props` |
+
+Windows Forms detection uses the existing .NET directory scan (root and up to four nested directory levels, excluding hidden and generated directories). It ignores literal false conditions on Windows Forms properties, assembly references, and their property or item groups. It does not evaluate arbitrary MSBuild conditions or follow imports of custom `.props` or `.targets` files, including `Directory.Build.targets`.
 
 ### Styling & UI
 
