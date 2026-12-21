@@ -463,7 +463,7 @@ export async function installSkill(
   const registry = loadRegistry();
   if (!registry) {
     return fail(
-      `skills-registry index not found. Run 'pnpm sync:skills' in the autoskills package.`,
+      `skills-registry index not found. Run 'bun run sync:skills' in the autoskills package.`,
     );
   }
 

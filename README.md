@@ -95,23 +95,24 @@ Outside an interactive terminal, changes default to a preview. Both `--yes` and 
 
 ## Development
 
-Use Node.js 24+ and pnpm. The website and CLI have separate lockfiles.
+Use Bun 1.5+. You also need Node.js 24+, which runs `cf` and the published CLI. The website and CLI have separate lockfiles.
 
 ```sh
-pnpm install --frozen-lockfile
-pnpm dev
+bun install --frozen-lockfile
+bun run dev
 ```
 
-To regenerate `public/og.jpg`, run `pnpm og` with the `agent-browser` CLI and its browser installed. Normal builds use the checked-in image.
+To regenerate `public/og.jpg`, run `bun run og` with the `agent-browser` CLI and its browser installed. Normal builds use the checked-in image.
 
 To build and test the CLI, run the following from the repository root.
 
 ```sh
 cd packages/autoskills
-pnpm install --frozen-lockfile
-pnpm run build
-pnpm run validate:registry
-pnpm test
+bun install --frozen-lockfile
+bun run build
+bun run validate:registry
+bun run test
+bun run test:node
 ```
 
 ## License

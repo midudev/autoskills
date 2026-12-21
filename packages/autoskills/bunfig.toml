@@ -1,0 +1,6 @@
+# Bun only reads the bunfig.toml of the directory it runs in, so keep [install] in sync with the root one.
+[install]
+exact = true
+ignoreScripts = true
+minimumReleaseAge = 86400 # 1 day, in seconds
+saveTextLockfile = true

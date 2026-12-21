@@ -32,11 +32,12 @@
   "type": "module",
   "scripts": {
     "build": "tsc",
-    "test": "node --experimental-strip-types --test \"tests/*.test.ts\"",
-    "validate:registry": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/validate-registry.mjs",
-    "prepublishOnly": "pnpm run validate:registry",
-    "release": "node scripts/release.mjs",
-    "sync:skills": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/sync-skills.mjs"
+    "test": "bun test --isolate",
+    "test:node": "node --experimental-strip-types --test \"tests/*.test.ts\"",
+    "validate:registry": "bun scripts/validate-registry.mjs",
+    "prepublishOnly": "bun run validate:registry",
+    "release": "bun scripts/release.mjs",
+    "sync:skills": "bun scripts/sync-skills.mjs"
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "1.22.0",

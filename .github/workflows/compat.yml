@@ -21,20 +21,19 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: pnpm/action-setup@v6
+      - uses: oven-sh/setup-bun@v2
 
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node-version }}
-          cache: ${{ github.event_name == 'push' && 'pnpm' || '' }}
           package-manager-cache: false
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: bun install --frozen-lockfile
         working-directory: packages/autoskills
 
       - name: Run tests
-        run: pnpm test
+        run: bun run test:node
         working-directory: packages/autoskills
 
       - name: E2E — install skills in fake project

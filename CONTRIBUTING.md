@@ -31,7 +31,7 @@ At this point, you're ready to make your changes! Feel free to ask for help on y
 Before committing, install the repository hooks:
 
 ```sh
-pnpm run hooks:install
+bun run hooks:install
 ```
 
 This configures Git to use the versioned hooks in `.githooks/`. The pre-commit hook formats staged files and adds the formatted result to the commit automatically.
@@ -57,7 +57,7 @@ git checkout-index --force --index -- packages/autoskills/lib.ts
 
 Repeat for the affected files only. Do not remove files containing unsaved changes or normalize intentionally CRLF registry entries; the registry must retain its original bytes.
 
-Verify the repaired checkout with `git status --short`, `pnpm run fmt:check` from the repository root, and `pnpm run validate:registry` from `packages/autoskills`. If many files are affected, prefer a fresh clone.
+Verify the repaired checkout with `git status --short`, `bun run fmt:check` from the repository root, and `bun run validate:registry` from `packages/autoskills`. If many files are affected, prefer a fresh clone.
 
 ## 5. Get the style right
 

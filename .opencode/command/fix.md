@@ -8,10 +8,10 @@ Argumentos recibidos: `$ARGUMENTS`
 
 Ejecuta:
 
-1. `pnpm fmt`
-2. `pnpm lint:fix`
-3. `pnpm lint`
-4. `pnpm fmt:check`
+1. `bun run fmt`
+2. `bun run lint:fix`
+3. `bun run lint`
+4. `bun run fmt:check`
 
 Reglas:
 

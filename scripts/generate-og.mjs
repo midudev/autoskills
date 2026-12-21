@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-// Run with pnpm og and the agent-browser CLI installed. No project data is read.
+// Run with bun run og and the agent-browser CLI installed. No project data is read.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

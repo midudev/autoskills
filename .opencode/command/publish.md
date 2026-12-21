@@ -18,6 +18,6 @@ Reglas:
 - Si hay cambios sin commitear, detente y lista los archivos pendientes.
 - Si todo está listo, pide confirmación explícita antes de ejecutar.
 - Solo después de recibir confirmación, ejecuta:
-  `pnpm --dir packages/autoskills release $1`
+  `bun run --cwd packages/autoskills release $1`
 
 Al terminar, resume la versión publicada, el tag creado y cualquier aviso importante del proceso.

@@ -20,22 +20,16 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: ${{ github.event_name == 'push' && 'pnpm' || '' }}
-          package-manager-cache: false
+      - uses: oven-sh/setup-bun@v2
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: bun install --frozen-lockfile
 
       - name: Check linting
-        run: pnpm run lint
+        run: bun run lint
 
       - name: Check formatting
-        run: pnpm run fmt:check
+        run: bun run fmt:check
 
   test:
     name: Tests
@@ -46,24 +40,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: ${{ github.event_name == 'push' && 'pnpm' || '' }}
-          package-manager-cache: false
+      - uses: oven-sh/setup-bun@v2
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: bun install --frozen-lockfile
         working-directory: packages/autoskills
 
       - name: Build CLI and verify registry
-        run: pnpm run build && pnpm run validate:registry
+        run: bun run build && bun run validate:registry
         working-directory: packages/autoskills
 
       - name: Run tests
-        run: pnpm test
+        run: bun run test
         working-directory: packages/autoskills
 
   compat:

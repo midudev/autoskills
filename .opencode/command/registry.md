@@ -8,8 +8,8 @@ Argumentos recibidos: `$ARGUMENTS`
 
 Ejecuta:
 
-1. `pnpm --dir packages/autoskills sync:skills`
-2. `pnpm --dir packages/autoskills validate:registry`
+1. `bun run --cwd packages/autoskills sync:skills`
+2. `bun run --cwd packages/autoskills validate:registry`
 
 Reglas:
 

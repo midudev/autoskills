@@ -229,7 +229,7 @@ function updateChangelog(newEntry) {
 const bump = process.argv[2];
 
 if (!bump || !VALID_BUMPS.includes(bump)) {
-  fail(`Uso: node scripts/release.mjs <${VALID_BUMPS.join("|")}>`);
+  fail(`Uso: bun scripts/release.mjs <${VALID_BUMPS.join("|")}>`);
 }
 
 const pkg = JSON.parse(readFileSync(PKG_PATH, "utf-8"));
@@ -307,9 +307,7 @@ if (dirtyFiles.length) {
 // 2. Ensure every advertised skill is present and installable from the registry.
 console.log("🧭 Validando skills registry...");
 try {
-  runVisible(
-    "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/validate-registry.mjs",
-  );
+  runVisible("bun run validate:registry");
 } catch {
   fail(
     "El registry no coincide con skills-map. Ejecuta sync:skills y corrige el registry antes de publicar.",
@@ -319,7 +317,8 @@ try {
 // 3. Run tests
 console.log("🧪 Ejecutando tests...");
 try {
-  runVisible("node --test tests/*.test.ts");
+  runVisible("bun run test");
+  runVisible("bun run test:node");
 } catch {
   fail("Los tests han fallado. Arregla los errores antes de publicar.");
 }
@@ -359,7 +358,7 @@ try {
   // 8. Build TypeScript
   console.log("\n🔨 Compilando TypeScript...");
   run("rm -rf dist");
-  runVisible("npx tsc");
+  runVisible("bun run build");
 
   // 9. Publish to npm
   console.log("\n🚀 Publicando en npm...");

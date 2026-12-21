@@ -3,17 +3,15 @@
   "version": "0.0.1",
   "type": "module",
   "scripts": {
-    "dev": "astro dev",
-    "build": "astro build",
-    "preview": "astro preview",
-    "deploy": "astro build && cf deploy dist",
-    "astro": "astro",
-    "og": "node scripts/generate-og.mjs",
-    "lint": "oxlint",
-    "lint:fix": "oxlint --fix",
-    "fmt": "oxfmt --write .",
-    "fmt:staged": "oxfmt --write --no-error-on-unmatched-pattern",
-    "fmt:check": "oxfmt --check .",
+    "dev": "bun --bun astro dev",
+    "build": "bun --bun astro build",
+    "preview": "bun --bun astro preview",
+    "deploy": "bun run build && cf deploy dist",
+    "og": "bun scripts/generate-og.mjs",
+    "lint": "bun lint",
+    "lint:fix": "bun lint --fix",
+    "fmt": "bun fmt",
+    "fmt:check": "bun fmt --check",
     "hooks:install": "git config core.hooksPath .githooks"
   },
   "dependencies": {
@@ -22,18 +20,14 @@
     "tailwindcss": "4.3.5"
   },
   "devDependencies": {
-    "cf": "1.1.0",
-    "oxfmt": "0.82.0",
-    "oxlint": "1.97.0",
-    "wrangler": "4.173.1"
+    "cf": "1.1.0"
   },
   "engines": {
+    "bun": ">=1.5.0",
     "node": ">=24.0.0"
   },
-  "packageManager": "pnpm@10.34.10",
-  "pnpm": {
-    "overrides": {
-      "css-what@7": "8.1.0"
-    }
+  "packageManager": "bun@1.5.0",
+  "overrides": {
+    "css-what@7": "8.1.0"
   }
 }

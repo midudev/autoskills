@@ -1,6 +1,6 @@
 version: 2
 updates:
-  - package-ecosystem: "npm"
+  - package-ecosystem: "bun"
     directory: "/"
     schedule:
       interval: "weekly"
@@ -13,11 +13,7 @@ updates:
         patterns:
           - "tailwindcss"
           - "@tailwindcss/*"
-      oxc:
-        patterns:
-          - "oxlint"
-          - "oxfmt"
-  - package-ecosystem: "npm"
+  - package-ecosystem: "bun"
     directory: "/packages/autoskills"
     schedule:
       interval: "weekly"

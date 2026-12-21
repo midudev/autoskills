@@ -1,0 +1,13 @@
+# Supply chain protection (originally added by fendo)
+[install]
+exact = true
+ignoreScripts = true
+minimumReleaseAge = 86400 # 1 day, in seconds
+saveTextLockfile = true
+
+[fmt]
+printWidth = 100
+ignorePatterns = ["packages/autoskills/skills-registry/"]
+
+[lint]
+ignorePatterns = ["packages/autoskills/skills-registry/"]
