@@ -1,6 +1,9 @@
 const noColor = "NO_COLOR" in process.env;
-const forceColor = "FORCE_COLOR" in process.env;
-const useColor = forceColor || (!noColor && process.stdout.isTTY);
+const forceColor = process.env.FORCE_COLOR;
+const useColor =
+  forceColor === undefined
+    ? !noColor && process.env.TERM !== "dumb" && process.stdout.isTTY
+    : forceColor !== "0";
 
 export const bold = useColor ? (s: string) => `\x1b[1m${s}\x1b[22m` : (s: string) => s;
 export const dim = useColor ? (s: string) => `\x1b[2m${s}\x1b[22m` : (s: string) => s;

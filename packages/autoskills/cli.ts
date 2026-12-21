@@ -10,11 +10,21 @@ import { removeInstalledSkills, skillIdForPath } from "./inventory.ts";
 import { changes } from "./changes.ts";
 import { readLock } from "./integrity.ts";
 
-import { bold, dim, green, yellow, cyan, red, pink, gray, muted } from "./colors.ts";
-import { printBanner, multiSelect, formatTime } from "./ui.ts";
+import { bold, dim, green, yellow, cyan, red, pink } from "./colors.ts";
+import { printBanner, multiSelect, actionMenu, formatTime } from "./ui.ts";
 import { offerCliUpdate, shouldCheckCliUpdate } from "./cli-update.ts";
 import { clearAutoskillsCache, getAutoskillsCacheDir, installAll } from "./installer.ts";
-import type { InstallSecurityCheck } from "./installer.ts";
+import {
+  overview,
+  list,
+  contextView,
+  section,
+  paragraph,
+  skillDetails,
+  reviewLabel,
+  width,
+  wrapText,
+} from "./terminal.ts";
 import { cleanupClaudeMd } from "./claude.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -56,8 +66,7 @@ interface CliOptions {
 type Log = CliOptions["log"];
 
 function showHelp(log: Log) {
-  log(`
-  autoskills — Manage project skills
+  const help = `
 
     npx autoskills                       Review the project and choose changes
     npx autoskills doctor                Diagnose installation and recommendations
@@ -87,7 +96,28 @@ function showHelp(log: Log) {
     --no-update-check         Skip the interactive CLI update check
     -V, --version             Show the CLI version
     -h, --help                Show help
-  `);
+  `;
+  log("  " + cyan(bold("autoskills")) + "  " + dim("v" + VERSION));
+  for (const [index, group] of help
+    .trim()
+    .split(/\n\s*\n/)
+    .entries()) {
+    section(log, bold(index ? "Options" : "Commands"));
+    for (const row of group.trim().split("\n")) {
+      const [cmd, description] = row.trim().split(/\s{2,}/);
+      const column = index ? 26 : 44;
+      const available = width() - column - 2;
+      if (available < 24) {
+        paragraph(log, cmd, 2, cyan);
+        paragraph(log, description);
+      } else {
+        const [first, ...rest] = wrapText(description, available);
+        log("  " + cyan(cmd.padEnd(column)) + dim(first));
+        for (const line of rest) log(" ".repeat(column + 2) + dim(line));
+      }
+    }
+  }
+  log();
 }
 
 function parseArgs(argv: string[], cwd: string) {
@@ -175,63 +205,6 @@ function parseArgs(argv: string[], cwd: string) {
   };
 }
 
-function formatSkillLabel(skill: string, { styled = false }: { styled?: boolean } = {}): string {
-  if (/^https?:\/\//i.test(skill)) {
-    return styled ? cyan(skill) : skill;
-  }
-
-  const parts = skill.split("/");
-  if (parts.length !== 3) {
-    return styled ? cyan(skill) : skill;
-  }
-
-  const [author, , skillName] = parts;
-  if (!styled) {
-    return `${author} › ${skillName}`;
-  }
-
-  return `${muted(author)} ${gray("›")} ${cyan(bold(skillName))}`;
-}
-
-function securityTag(check: InstallSecurityCheck | null): { plain: string; styled: string } {
-  if (check?.status === "pending")
-    return { plain: " (review pending)", styled: yellow(" (review pending)") };
-  if (check?.status === "warning") {
-    const plain = " (security check ⚠)";
-    return { plain, styled: yellow(plain) };
-  }
-  if (check?.status === "info") {
-    const plain = " (security note)";
-    return { plain, styled: dim(plain) };
-  }
-  return { plain: "", styled: "" };
-}
-
-function formatSecurityDetail(check: InstallSecurityCheck, width: number): string[] {
-  const indent = "       ";
-  const textWidth = Math.max(20, width - indent.length - 2);
-  const lines = [
-    check.status === "pending"
-      ? yellow("     ? Review pending for " + check.name)
-      : check.status === "warning"
-        ? yellow(`     ⚠ Security check for ${check.name}:`)
-        : cyan(`     ℹ Security note for ${check.name}:`),
-  ];
-
-  for (const finding of check.findings.map((f) => f.trim()).filter(Boolean)) {
-    const [first, ...rest] = wrapText(finding, textWidth);
-    lines.push(`${indent}• ${first}`);
-    for (const line of rest) lines.push(`${indent}  ${line}`);
-  }
-
-  const summary = check.summary.trim();
-  if (summary) {
-    for (const line of wrapText(summary, textWidth + 2)) lines.push(dim(`${indent}${line}`));
-  }
-  lines.push("");
-  return lines;
-}
-
 function stripAnsi(str: string): string {
   // eslint-disable-next-line no-control-regex
   return str.replace(/\x1b\[[0-9;]*m/g, "");
@@ -263,106 +236,6 @@ function briefErrorReason(stderr: string, output: string): string {
   return line.length > 80 ? line.slice(0, 77) + "..." : line;
 }
 
-function visiblePad(value: string, width: number): string {
-  return value + " ".repeat(Math.max(0, width - stripAnsi(value).length));
-}
-
-function truncateVisible(value: string, width: number): string {
-  const plain = stripAnsi(value);
-  if (plain.length <= width) return value;
-  if (width <= 1) return "…";
-  return plain.slice(0, width - 1) + "…";
-}
-
-function wrapText(value: string, width: number): string[] {
-  if (width <= 0) return [value];
-  const words = value.trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return [""];
-
-  const lines: string[] = [];
-  let line = "";
-  for (const word of words) {
-    if (word.length > width) {
-      if (line) {
-        lines.push(line);
-        line = "";
-      }
-      for (let i = 0; i < word.length; i += width) {
-        lines.push(word.slice(i, i + width));
-      }
-      continue;
-    }
-
-    const next = line ? `${line} ${word}` : word;
-    if (next.length > width) {
-      lines.push(line);
-      line = word;
-    } else {
-      line = next;
-    }
-  }
-
-  if (line) lines.push(line);
-  return lines;
-}
-
-function formatSecurityFindings(check: InstallSecurityCheck): string | null {
-  const findings = check.findings.map((finding) => finding.trim()).filter(Boolean);
-  if (findings.length === 0) return null;
-
-  const summary = check.summary.trim();
-  return [summary, findings.join("; ")].filter(Boolean).join(" ");
-}
-
-function printSecurityChecks(log: Log, checks: InstallSecurityCheck[]): void {
-  const checksWithFindings = checks
-    .map((check) => ({ check, findings: formatSecurityFindings(check) }))
-    .filter((entry): entry is { check: InstallSecurityCheck; findings: string } =>
-      Boolean(entry.findings),
-    );
-  if (checksWithFindings.length === 0) return;
-
-  const sorted = checksWithFindings.sort((a, b) => a.check.name.localeCompare(b.check.name));
-  const skillWidth = Math.min(34, Math.max(5, ...sorted.map(({ check }) => check.name.length)));
-  const checkWidth = 7;
-  const terminalWidth = process.stdout.columns || 100;
-  const findingsWidth = Math.max(40, terminalWidth - skillWidth - checkWidth - 16);
-
-  log();
-  log(cyan("   ◆ ") + bold("Security checks"));
-  log();
-  log(
-    dim(
-      `   | ${visiblePad("Skill", skillWidth)} | ${visiblePad("Check", checkWidth)} | ${visiblePad("Findings", findingsWidth)} |`,
-    ),
-  );
-  log(
-    dim(
-      `   | ${"-".repeat(skillWidth)} | ${"-".repeat(checkWidth)} | ${"-".repeat(findingsWidth)} |`,
-    ),
-  );
-
-  for (const { check, findings } of sorted) {
-    const status =
-      check.status === "pending"
-        ? yellow("pending")
-        : check.status === "warning"
-          ? yellow("warning")
-          : check.status === "info"
-            ? cyan("info")
-            : green("ok");
-    const lines = wrapText(findings, findingsWidth);
-    log(
-      `   | ${visiblePad(truncateVisible(check.name, skillWidth), skillWidth)} | ${visiblePad(status, checkWidth)} | ${visiblePad(lines[0], findingsWidth)} |`,
-    );
-    for (const line of lines.slice(1)) {
-      log(
-        `   | ${visiblePad("", skillWidth)} | ${visiblePad("", checkWidth)} | ${visiblePad(line, findingsWidth)} |`,
-      );
-    }
-  }
-}
-
 interface SummaryOptions {
   installed: number;
   failed: number;
@@ -384,25 +257,18 @@ function printSummary(
   log();
 
   if (failed === 0) {
-    log(
-      green(
-        bold(
-          `   ✔ Done! ${installed} skill${installed !== 1 ? "s" : ""} installed in ${formatTime(elapsed)}.`,
-        ),
-      ),
+    paragraph(
+      log,
+      `✓ ${installed} skill${installed === 1 ? "" : "s"} installed · ${formatTime(elapsed)}`,
+      2,
+      green,
     );
   } else {
-    log(
-      yellow(
-        `   Done: ${green(`${installed} installed`)}, ${red(`${failed} failed`)} in ${formatTime(elapsed)}.`,
-      ),
-    );
-
+    paragraph(log, `${installed} installed · ${failed} failed · ${formatTime(elapsed)}`, 2, yellow);
     if (errors.length > 0) {
-      log();
-      log(bold(red("   Errors:")));
+      section(log, red("Errors"), errors.length);
       for (const { name, output, stderr, exitCode, command } of errors) {
-        log(red(`     ✘ ${name}`));
+        paragraph(log, "✘ " + name, 4, red);
 
         if (verbose) {
           if (exitCode !== undefined && exitCode !== null) {
@@ -413,7 +279,7 @@ function printSummary(
           if (errorLines.length > 0) {
             log();
             for (const line of errorLines.slice(0, 20)) {
-              log(dim(`       ${line}`));
+              paragraph(log, line, 6);
             }
             if (errorLines.length > 20) {
               log(dim(`       … (${errorLines.length - 20} more lines)`));
@@ -422,137 +288,77 @@ function printSummary(
 
           if (command) {
             log();
-            log(dim(`       command: ${command}`));
+            paragraph(log, "Command · " + command, 6);
           }
           log();
         } else {
           const reason = briefErrorReason(stderr, output);
-          log(dim(`       ${reason}`));
+          paragraph(log, reason, 6);
         }
       }
       log();
       if (!verbose) {
-        log(dim("   Run again with --verbose to see the full error details."));
+        paragraph(log, "Run again with --verbose for details.", 2);
       }
-      log(dim(`   If it looks like an autoskills bug, please create an issue: ${ISSUES_URL}`));
+      paragraph(log, "Report a bug → " + ISSUES_URL, 2);
     }
   }
 
   log();
-  log(pink("   Enjoyed autoskills? Consider sponsoring → https://github.com/sponsors/midudev"));
+  paragraph(log, "Sponsor → https://github.com/sponsors/midudev", 2, pink);
   log();
 }
 
-function overview(log: Log, report: Report) {
-  for (const w of report.workspaces) {
-    const title = w.path === "." ? "Project" : w.path;
-    log(cyan("   ◆ " + title + "  ") + [...w.technologies, ...w.combos].join(" · "));
-    if (!w.technologies.length && w.isFrontend) log("     Web frontend detected");
-  }
-  if (!report.workspaces.some((w) => w.technologies.length || w.isFrontend))
-    log("   No supported technologies detected.");
-  const c = report.counts;
-  log(
-    bold(
-      `   ${c.current} current · ${c.updates} updates · ${c.available} available · ${c.issues} issues\n`,
-    ),
-  );
-}
-
-function showContext(log: Log, { context: c }: Report) {
-  log(bold("   Estimated project tokens (~4 characters/token)"));
-  log(`   Descriptions: ${c.description} · Full SKILL.md files: ${c.instructions}\n`);
-  for (const e of c.entries)
-    log(
-      `   ${e.name.padEnd(32)} ${String(e.description).padStart(6)}  ${String(e.instructions).padStart(7)}  ${cyan("▰".repeat(Math.ceil((16 * e.instructions) / (c.entries[0].instructions || 1))))}`,
-    );
-  for (const group of c.overlaps) log(yellow("   Possible overlap: " + group.join(", ")));
-  for (const name of c.duplicates) log(yellow("   Duplicate: " + name));
-}
-
-function label(s: Candidate) {
-  return formatSkillLabel(s.skill, { styled: true }) + securityTag(s.security).styled;
-}
-function list(log: Log, items: Candidate[], details = true) {
-  for (const item of items) {
-    log(
-      "   " +
-        label(item) +
-        dim(
-          "  · " +
-            [
-              item.status,
-              item.tier,
-              ...item.reasons,
-              ...item.workspaces.filter((w) => w !== "."),
-            ].join(" · "),
-        ),
-    );
-    if (item.changedFiles.length && details)
-      log(
-        dim(
-          "     " +
-            item.changedFiles.length +
-            " files differ · " +
-            item.changedFiles
-              .slice(0, 5)
-              .map((f) => f.change + " " + f.file)
-              .join(", "),
-        ),
-      );
-  }
-  if (details)
-    printSecurityChecks(
-      log,
-      items.map((c) => c.security).filter((c) => c.status !== "ok"),
-    );
-}
-function diagnose(log: Log, report: Report, audit: boolean) {
+function diagnose(log: Log, report: Report, audit: boolean, verbose = false, header = true) {
   if (audit) {
     for (const s of report.skills) {
-      log(
-        bold("   " + s.name) +
-          " · " +
-          (s.managed && s.localHash && s.localHash === s.lockedHash
-            ? "matches lock"
-            : "unverified") +
-          " · " +
-          s.status,
+      const verified = s.managed && s.localHash && s.localHash === s.lockedHash;
+      section(log, bold(s.name));
+      paragraph(
+        log,
+        [verified ? "matches lock" : "unverified", s.status, "review " + s.security.status].join(
+          " · ",
+        ),
+        4,
+        verified ? green : yellow,
       );
-      log(
-        "     Registry: " +
-          s.source +
-          " @ " +
-          s.commit.slice(0, 10) +
-          " · review " +
-          s.security.status,
-      );
+      paragraph(log, "Registry · " + s.source + " @ " + s.commit.slice(0, 10));
       if (s.localHash !== s.registryHash)
-        log(yellow("     Review applies only to the registry bundle."));
-      if (s.allowedTools) log("     Declared tools: " + s.allowedTools);
+        paragraph(log, "Review applies only to the registry bundle.", 4, yellow);
+      if (s.allowedTools) paragraph(log, "Declared tools · " + s.allowedTools);
       if (s.networkHints.length)
-        log("     Possible external commands: " + s.networkHints.join(", "));
-      if (s.localScripts.length) log("     Local scripts: " + s.localScripts.join(", "));
-      if (s.scripts.length) log("     Registry scripts: " + s.scripts.join(", "));
+        paragraph(log, "Possible external commands · " + s.networkHints.join(", "));
+      if (s.localScripts.length) paragraph(log, "Local scripts · " + s.localScripts.join(", "));
+      if (s.scripts.length) paragraph(log, "Registry scripts · " + s.scripts.join(", "));
       if (s.security.status !== "ok")
-        log("     " + [s.security.summary, ...s.security.findings].join(" "));
+        for (const note of [...s.security.findings, s.security.summary])
+          paragraph(log, note, 4, yellow);
     }
-    for (const s of report.unmanaged)
-      log("   " + s.name + " · unmanaged · " + s.agent + " " + s.scripts.join(", "));
+    if (report.unmanaged.length) section(log, bold("Unmanaged"), report.unmanaged.length);
+    for (const s of report.unmanaged) paragraph(log, [s.name, s.agent, ...s.scripts].join(" · "));
   } else {
-    overview(log, report);
+    if (header) overview(log, report);
     list(
       log,
       [...report.skills, ...report.recommended.filter((s) => s.status === "available")],
-      false,
+      "diagnostics",
+      verbose,
     );
-    for (const name of report.unmatched) log(yellow("   Outside detected stack: " + name));
-    for (const name of report.context.duplicates) log(yellow("   Duplicate: " + name));
-    for (const group of report.context.overlaps)
-      log(yellow("   Possible overlap: " + group.join(", ")));
-    if (report.counts.updates) log(cyan("\n   Review updates with autoskills update --dry-run"));
+    for (const name of report.unmatched)
+      paragraph(log, "◇ Outside detected stack · " + name, 2, yellow);
+    for (const name of report.context.duplicates)
+      paragraph(log, "◇ Duplicate · " + name, 2, yellow);
+    for (const group of report.context.overlaps) {
+      paragraph(log, "◇ Possible overlap", 2, yellow);
+      paragraph(log, group.join(" · "), 4);
+    }
+    if (report.counts.updates) {
+      log();
+      paragraph(log, "→ autoskills update --dry-run", 2, cyan);
+    }
   }
-  for (const issue of report.issues) log(red("   ! " + issue));
+  for (const issue of report.issues) paragraph(log, "! " + issue, 2, red);
+  log();
 }
 
 async function ask(question: string) {
@@ -566,23 +372,10 @@ async function ask(question: string) {
 async function choose(items: Candidate[], defaults: Candidate[]) {
   if (!items.length) return [];
   return multiSelect(items, {
-    labelFn: label,
-    hintFn: (s) => [s.status, ...s.reasons].join(" · "),
+    labelFn: (s) => bold(s.name),
+    hintFn: (s) => reviewLabel(s) || s.status,
     groupFn: (s) => s.tier,
-    detailFn: (s, _i, width) => [
-      ...(s.changedFiles.length
-        ? [
-            "     " +
-              s.changedFiles.length +
-              " files differ · " +
-              s.changedFiles
-                .slice(0, 3)
-                .map((f) => f.file)
-                .join(", "),
-          ]
-        : []),
-      ...(s.security.status === "ok" ? [] : formatSecurityDetail(s.security, width)),
-    ],
+    detailFn: (s, _i, w) => skillDetails(s, w),
     initialSelected: items.map((s) => defaults.includes(s)),
     shortcuts: [
       { key: "n", label: "new", fn: (rows) => rows.map((s) => s.status === "available") },
@@ -598,7 +391,8 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
     return (await execute(argv, options, json)) ?? 0;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    options.log(json ? JSON.stringify({ error: message }) : red("   " + message));
+    if (json) options.log(JSON.stringify({ error: message }));
+    else paragraph(options.log, "! " + message, 2, red);
     return 1;
   }
 }
@@ -642,7 +436,7 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
   const recommendations = report.recommended.filter((s) => !flags.has("--minimal") || s.essential);
   report.counts.available = recommendations.filter((s) => s.status === "available").length;
   if (!json && !command) await printBanner(VERSION, log, tty);
-  if (command === "context") return json ? log(JSON.stringify(context)) : showContext(log, report);
+  if (command === "context") return json ? log(JSON.stringify(context)) : contextView(log, report);
   if (["doctor", "check", "audit"].includes(command)) {
     const missing = recommendations
       .filter((s) => s.tier === "recommended" && s.status === "available")
@@ -659,7 +453,7 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
         }),
       );
     } else {
-      diagnose(log, { ...report, recommended: recommendations }, command === "audit");
+      diagnose(log, { ...report, recommended: recommendations }, command === "audit", verbose);
       if (command === "check")
         log(ok ? green("   Checks passed") : yellow("   Project drift detected"));
     }
@@ -668,14 +462,21 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
   let action = command || "install";
   let query = names.join(" ");
   const interactive = tty && !yes && !dry && !frozen;
-  if (!json && action === "install" && !frozen) overview(log, report);
+  if (!json && action === "install" && !frozen) {
+    overview(log, report);
+    if (interactive) log();
+  }
   if (!command && interactive && !intent && !flags.has("--minimal")) {
-    log(
-      "   1  Review changes\n   2  Apply recommended changes\n   3  Explore skills\n   4  Run diagnostics\n   5  Open dashboard\n",
-    );
-    const answer = await ask("   Choose [1] or q to quit › ");
+    const actions = [
+      "Review changes",
+      "Apply recommendations",
+      "Explore skills",
+      "Run diagnostics",
+      "Open dashboard",
+    ];
+    const answer = await actionMenu(actions);
     if (answer === "5") return ui();
-    if (answer === "4") return diagnose(log, report, false);
+    if (answer === "4") return diagnose(log, report, false, verbose, false);
     if (answer === "3") action = "search";
     else if (answer === "2") action = "apply";
     else if (answer && answer !== "1") return;
@@ -694,7 +495,7 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
     );
     if (!interactive) {
       if (json) return log(JSON.stringify(choices));
-      list(log, choices, false);
+      list(log, choices, "search", verbose);
       return log("   " + choices.length + " matches");
     }
     choices = choices.filter((s) => ["available", "update", "missing"].includes(s.status));
@@ -793,18 +594,24 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
           selected: defaults.map((s) => s.name),
         }),
       );
-    list(log, choices);
-    log(dim("   Agents: " + agents.join(", ")));
-    return log(
-      dim(
-        dry
-          ? "   --dry-run: nothing was installed."
-          : "   Preview only. Use --yes to apply changes without a terminal.",
-      ),
+    list(log, choices, "plan", verbose);
+    paragraph(log, "Agents: " + agents.join(", "), 2);
+    return paragraph(
+      log,
+      dry
+        ? "--dry-run · nothing was installed."
+        : "Preview only. Use --yes to apply changes without a terminal.",
+      2,
+      cyan,
     );
   }
   if (!json && blocked.length)
-    log(yellow("   Skipping protected skills: " + blocked.map((s) => s.name).join(", ")));
+    paragraph(
+      log,
+      "Skipping protected skills · " + blocked.map((s) => s.name).join(", "),
+      2,
+      yellow,
+    );
   if (interactive && action !== "apply" && actionable.length)
     log(
       bold(
@@ -864,7 +671,8 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
   if (approvals.length) {
     const message = "Review required before installing: " + approvals.join(", ");
     if (!interactive) throw new Error(message);
-    if ((await ask("   " + message + ". Continue? [y/N] ")).toLowerCase() !== "y") return;
+    paragraph(log, message, 2, yellow);
+    if ((await ask("  Continue? [y/N] ")).toLowerCase() !== "y") return;
   }
   const start = Date.now();
   const result = await installAll(selected, agents, {

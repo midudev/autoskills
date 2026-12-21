@@ -13,7 +13,7 @@ process.stdout.write = function (chunk: string | Uint8Array, ...rest: unknown[])
   return (originalWrite as (...args: unknown[]) => boolean).call(process.stdout, chunk, ...rest);
 } as typeof process.stdout.write;
 
-const { multiSelect } = await import("../ui.ts");
+const { actionMenu, multiSelect } = await import("../ui.ts");
 
 // eslint-disable-next-line no-control-regex
 const stripAnsi = (s: string): string => s.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
@@ -70,6 +70,45 @@ async function runSelect(
     restoreStdout();
   }
 }
+
+describe("actionMenu", () => {
+  it("moves by number or arrows, confirms with Enter and allows cancellation", async () => {
+    const noop = () => process.stdin;
+    const restore = stub(process.stdin, {
+      isTTY: true,
+      setRawMode: noop,
+      resume: noop,
+      pause: noop,
+      setEncoding: noop,
+    });
+    const restoreOutput = stub(process.stdout, { columns: 32, rows: 4 });
+    captured = [];
+    try {
+      const options = [
+        "Review changes",
+        "Apply recommendations",
+        "Explore skills",
+        "Run diagnostics",
+        "Open dashboard",
+      ];
+      const answer = actionMenu(options);
+      process.stdin.emit("data", "3");
+      process.stdin.emit("data", "\x1b[B");
+      const lines = stripAnsi(captured.at(-1) ?? "").split("\n");
+      process.stdin.emit("data", "\r");
+      strictEqual(await answer, "4");
+      ok(lines.length <= 4 && lines.every((l) => [...l].length < 32));
+      ok(lines.some((l) => l.includes("❯ 4  Run diagnostics")));
+      const cancel = actionMenu(options);
+      process.stdin.emit("data", "2\x1b");
+      strictEqual(await cancel, "q");
+    } finally {
+      captured = null;
+      restore();
+      restoreOutput();
+    }
+  });
+});
 
 describe("multiSelect", () => {
   it("shows details only for the item under the cursor", async () => {

@@ -4,9 +4,9 @@ import {
   bold,
   dim,
   green,
-  yellow,
+  muted,
+  gray,
   cyan,
-  white,
   HIDE_CURSOR,
   SHOW_CURSOR,
 } from "./colors.ts";
@@ -57,26 +57,31 @@ export async function printBanner(
   tty = !!process.stdout.isTTY,
 ): Promise<void> {
   const ver = `v${version}`;
-  const subtitle = `Manage AI skills for your project · ${ver}`;
-
-  if (!tty || "NO_COLOR" in process.env) {
+  const width = (process.stdout.columns || 100) - 1;
+  if (width < 43 || !tty) {
+    log("  " + cyan(bold("autoskills")) + "  " + dim(ver));
     log();
-    for (const line of LOGO_LINES) log(bold(cyan(line)));
-    log(dim(subtitle));
+    return;
+  }
+  const suffix = (row: number) => (row === 1 ? muted("    " + ver) : "");
+
+  if ("NO_COLOR" in process.env || process.env.TERM === "dumb" || process.env.FORCE_COLOR === "0") {
+    log();
+    LOGO_LINES.forEach((line, i) => log("  " + line + suffix(i)));
     log();
     return;
   }
 
   const cols = Math.max(...LOGO_LINES.map((line) => line.length));
   const rows = LOGO_LINES.length;
-  const speed = 2.5;
-  const frameDelay = 28;
+  const speed = 5;
+  const frameDelay = 16;
   const totalFrames = Math.ceil((cols + rows * 2 + 10) / speed);
 
   write(HIDE_CURSOR + "\n");
   for (let frame = 0; frame <= totalFrames; frame++) {
     const lines = renderAnimatedLogo(frame, speed);
-    write(lines.map((line) => `   ${line}`).join("\n"));
+    write(lines.map((line, i) => "  " + line + suffix(i)).join("\n"));
     write("\n");
 
     if (frame < totalFrames) {
@@ -85,7 +90,6 @@ export async function printBanner(
     }
   }
 
-  write(dim(`   ${subtitle}`) + "\n");
   write(SHOW_CURSOR);
   log();
 }
@@ -119,7 +123,73 @@ function truncateLine(line: string, width: number): string {
     visible++;
     i += ch.length;
   }
-  return out + "\x1b[0m";
+  return out + (out.includes("\x1b") ? "\x1b[0m" : "");
+}
+
+export function actionMenu(actions: string[]): Promise<string> {
+  const { stdin, stdout } = process;
+  return new Promise((resolve) => {
+    let cursor = 0;
+    let drawn = 0;
+    function clear() {
+      if (drawn > 1) write(`\x1b[${drawn - 1}A`);
+      if (drawn) write("\r\x1b[J");
+    }
+    function render() {
+      const width = (stdout.columns || 80) - 1;
+      const lines = actions.map((action, i) => {
+        const active = cursor === i;
+        return (
+          (active ? cyan("  ❯ ") : "    ") +
+          muted(String(i + 1)) +
+          "  " +
+          (active ? cyan(bold(action)) : action)
+        );
+      });
+      lines.push(
+        "",
+        dim(
+          width >= 48
+            ? "  ↑↓ move   1–5 jump   enter select   q quit"
+            : "  ↑↓ move  enter select  q quit",
+        ),
+      );
+      clear();
+      const height = Math.max(1, stdout.rows || 24);
+      const visible = lines.slice(Math.max(0, cursor - height + 1), Math.max(height, cursor + 1));
+      write(visible.map((line) => truncateLine(line, width)).join("\n"));
+      drawn = visible.length;
+    }
+    function finish(answer: string) {
+      stdin.removeListener("data", onKey);
+      stdout.off("resize", render);
+      stdin.setRawMode(false);
+      stdin.pause();
+      clear();
+      write(SHOW_CURSOR);
+      resolve(answer);
+    }
+    function onKey(data: string) {
+      // eslint-disable-next-line no-control-regex
+      for (const key of data.match(/\x1b\[[AB]|[\s\S]/g) ?? []) {
+        if (["q", "\x03", "\x1b"].includes(key)) return finish("q");
+        if (key === "\r" || key === "\n") return finish(String(cursor + 1));
+        if (key === "\x1b[A" || key === "k")
+          cursor = (cursor + actions.length - 1) % actions.length;
+        else if (key === "\x1b[B" || key === "j") cursor = (cursor + 1) % actions.length;
+        else if (Number(key) > 0 && Number(key) <= actions.length) cursor = Number(key) - 1;
+        else continue;
+        render();
+      }
+    }
+    write(HIDE_CURSOR);
+    render();
+    stdin.setRawMode(true);
+    stdin.setEncoding("utf8");
+    stdin.resume();
+    stdin.on("data", onKey);
+    stdout.on("resize", render);
+  });
 }
 
 interface MultiSelectOptions<T> {
@@ -185,22 +255,23 @@ export function multiSelect<T>(
 
     function buildFooter(width: number): string[] {
       const count = selected.filter(Boolean).length;
-      const key = (k: string) => white(bold(`[${k}]`));
+      const key = (k: string) => bold(k);
       const parts = [
         key("↑↓") + dim(" move"),
         key("space") + dim(" toggle"),
+        key("enter") + cyan(` apply ${count}/${items.length}`),
+        key("esc") + dim(" cancel"),
         key("a") + dim(" all"),
         ...shortcuts.map((s) => key(s.key) + dim(` ${s.label}`)),
-        key("enter") + dim(` confirm (${count}/${items.length})`),
       ];
 
       const lines: string[] = [];
       let line = "";
       for (const part of parts) {
-        const candidate = line ? line + dim(" · ") + part : "   " + part;
+        const candidate = line ? line + "   " + part : "  " + part;
         if (line && visibleWidth(candidate) > width) {
           lines.push(line);
-          line = "   " + part;
+          line = "  " + part;
         } else {
           line = candidate;
         }
@@ -210,7 +281,7 @@ export function multiSelect<T>(
     }
 
     function buildLines(): string[] {
-      const width = (process.stdout.columns || Infinity) - 1;
+      const width = Math.min(120, (process.stdout.columns || 100) - 1);
       const height = process.stdout.rows || Infinity;
 
       const body: string[] = [];
@@ -228,20 +299,28 @@ export function multiSelect<T>(
             isFirstGroup = false;
             lastGroup = group;
             top = body.length;
-            body.push(`   ${bold(yellow(group))}`);
+            body.push(
+              "  " +
+                muted(bold(group[0].toUpperCase() + group.slice(1))) +
+                gray("  " + "─".repeat(Math.max(0, width - group.length - 5))),
+            );
           }
         }
         if (i === cursor) cursorTop = top;
         itemLines.push(body.length);
 
         const pointer = i === cursor ? cyan("❯") : " ";
-        const check = selected[i] ? green("◼") : dim("◻");
+        const check = selected[i] ? green("●") : gray("○");
         const label = labelFn(items[i], i);
         const hint = hintFn ? hintFn(items[i], i) : "";
-        body.push(`     ${pointer} ${check} ${label}${hint ? "  " + dim(hint) : ""}`);
+        const left = `  ${pointer} ${check} ${label}`;
+        const gap = width - visibleWidth(left) - visibleWidth(hint) - 1;
+        body.push(
+          left + (hint && gap > 0 ? " ".repeat(gap) + (i === cursor ? hint : dim(hint)) : ""),
+        );
       }
 
-      const footer = buildFooter(width);
+      const footer = buildFooter(width).slice(0, Math.max(0, height - 2));
       // Leave room for at least one list line and the spacer.
       const detail = (detailFn ? detailFn(items[cursor], cursor, width) : []).slice(
         0,
@@ -266,7 +345,8 @@ export function multiSelect<T>(
         scrollTop = 0;
       }
 
-      return [...visible, spacer, ...detail, ...footer].map((line) => truncateLine(line, width));
+      const frame = [...visible, spacer, ...detail, ...footer];
+      return frame.slice(0, height).map((line) => truncateLine(line, width));
     }
 
     write(HIDE_CURSOR);
@@ -300,6 +380,10 @@ export function multiSelect<T>(
         process.exit(0);
       }
 
+      if (key === "\x1b" || key === "q") {
+        selected.fill(false);
+        key = "\r";
+      }
       if (key === "\r" || key === "\n") {
         settled = true;
         cleanup();
@@ -347,8 +431,10 @@ export function multiSelect<T>(
       stdin.setRawMode(false);
       stdin.pause();
       stdin.removeListener("data", onData);
+      process.stdout.off("resize", render);
     }
 
     stdin.on("data", onData);
+    process.stdout.on("resize", render);
   });
 }

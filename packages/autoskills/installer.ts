@@ -632,100 +632,31 @@ export async function installAll(
   opts: InstallOptions = {},
 ): Promise<InstallAllResult> {
   if (opts.verbose) return installAllVerbose(skills, agents, opts);
-  if (opts.quiet || !process.stdout.isTTY) return installAllSimple(skills, agents, opts);
-
-  const CONCURRENCY = 6;
-  const sorted = sortByRepo(skills);
-  const total = sorted.length;
-
-  const states = sorted.map(({ skill }) => ({
-    name: skill,
-    skill,
-    status: "pending" as "pending" | "installing" | "success" | "failed",
-    output: "",
-  }));
+  if (opts.quiet || !process.stdout.isTTY) return installBatch(skills, agents, opts);
 
   let frame = 0;
-  let rendered = false;
-  let activeCount = 0;
-
-  function render(): void {
-    if (rendered) {
-      write(`\x1b[${total}A\r`);
-    }
-    rendered = true;
-    write("\x1b[J");
-
-    for (const state of states) {
-      switch (state.status) {
-        case "pending":
-          write(dim(`   ◌ ${state.name}`) + "\n");
-          break;
-        case "installing":
-          write(cyan(`   ${SPINNER[frame]}`) + ` ${state.name}...\n`);
-          break;
-        case "success":
-          write(green(`   ✔ ${state.name}`) + "\n");
-          break;
-        case "failed":
-          write(red(`   ✘ ${state.name}`) + dim(" — failed") + "\n");
-          break;
-      }
-    }
+  let completed = 0;
+  function render() {
+    const count = completed + "/" + skills.length;
+    const room = (process.stdout.columns || 80) - count.length - 6;
+    const label = room >= 12 ? " Installing  " : " ";
+    write("\r\x1b[2K  " + cyan(SPINNER[frame]) + label + count);
   }
-
   write(HIDE_CURSOR);
-
+  render();
   const timer = setInterval(() => {
     frame = (frame + 1) % SPINNER.length;
-    if (activeCount > 0) render();
+    render();
   }, 80);
-
-  let installed = 0;
-  let failed = 0;
-  const errors: InstallAllResult["errors"] = [];
-  const securityChecks: InstallSecurityCheck[] = [];
-  let nextIdx = 0;
-
-  async function worker(): Promise<void> {
-    while (nextIdx < total) {
-      const idx = nextIdx++;
-      const state = states[idx];
-      state.status = "installing";
-      activeCount++;
+  try {
+    return await installBatch(skills, agents, opts, () => {
+      completed++;
       render();
-
-      const result = await installSkill(state.skill, agents, opts);
-
-      activeCount--;
-      if (result.success) {
-        state.status = "success";
-        installed++;
-        if (result.securityCheck) securityChecks.push(result.securityCheck);
-      } else {
-        state.status = "failed";
-        state.output = result.output;
-        errors.push({
-          name: state.name,
-          output: result.output,
-          stderr: result.stderr,
-          exitCode: result.exitCode,
-          command: result.command,
-        });
-        failed++;
-      }
-      render();
-    }
+    });
+  } finally {
+    clearInterval(timer);
+    write("\r\x1b[2K" + SHOW_CURSOR);
   }
-
-  const workers = Array.from({ length: Math.min(CONCURRENCY, total) }, () => worker());
-  await Promise.all(workers);
-
-  clearInterval(timer);
-  render();
-  write(SHOW_CURSOR);
-
-  return { installed, failed, errors, securityChecks };
 }
 
 async function installAllVerbose(
@@ -767,10 +698,11 @@ async function installAllVerbose(
   return { installed, failed, errors, securityChecks };
 }
 
-async function installAllSimple(
+async function installBatch(
   skills: SkillEntry[],
-  agents: string[] = [],
-  opts: InstallOptions = {},
+  agents: string[],
+  opts: InstallOptions,
+  onProgress?: () => void,
 ): Promise<InstallAllResult> {
   const CONCURRENCY = 6;
   const sorted = sortByRepo(skills);
@@ -787,11 +719,11 @@ async function installAllSimple(
       const result = await installSkill(skill, agents, opts);
 
       if (result.success) {
-        if (!opts.quiet) log(green(`   ✔ ${skill}`));
+        if (!opts.quiet && !onProgress) log(green(`   ✔ ${skill}`));
         installed++;
         if (result.securityCheck) securityChecks.push(result.securityCheck);
       } else {
-        if (!opts.quiet) log(red(`   ✘ ${skill}`) + dim(" — failed"));
+        if (!opts.quiet && !onProgress) log(red(`   ✘ ${skill}`) + dim(" — failed"));
         errors.push({
           name: skill,
           output: result.output,
@@ -801,6 +733,7 @@ async function installAllSimple(
         });
         failed++;
       }
+      onProgress?.();
     }
   }
 

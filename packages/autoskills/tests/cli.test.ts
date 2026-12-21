@@ -7,6 +7,31 @@ import { run } from "./run-cli.ts";
 describe("CLI", () => {
   const tmp = useTmpDir();
 
+  it("fits narrow terminals and keeps both token estimates visible", async () => {
+    writePackageJson(tmp.path, { dependencies: { astro: "7.5.0", tailwindcss: "4.3.5" } });
+    writeFile(
+      tmp.path,
+      ".agents/skills/typescript-advanced-types/SKILL.md",
+      "---\nname: typescript-advanced-types\ndescription: Four\n---\n\nBody",
+    );
+    const columns = Object.getOwnPropertyDescriptor(process.stdout, "columns");
+    try {
+      for (const width of [32, 62, 80, 120]) {
+        Object.defineProperty(process.stdout, "columns", { value: width, configurable: true });
+        for (const command of ["doctor", "--dry-run", "--help", "context"]) {
+          const output = stripVTControlCharacters(await run([command], tmp.path));
+          for (const line of output.split("\n"))
+            ok([...line].length < width, command + " overflows " + width + " columns · " + line);
+          if (command === "context")
+            ok(/typescript-advanced-types[\s━─]+1\s+16\b/.test(output), output);
+        }
+      }
+    } finally {
+      if (columns) Object.defineProperty(process.stdout, "columns", columns);
+      else Reflect.deleteProperty(process.stdout, "columns");
+    }
+  });
+
   it("shows help with --help", async () => {
     const output = await run(["--help"], tmp.path);
     ok(output.includes("autoskills"));
@@ -437,16 +462,18 @@ describe("CLI", () => {
       writePackageJson(tmp.path, { dependencies: { expo: "^54", "react-native": "^0.81" } });
       const output = await dryRun();
 
-      const flagged = [...output.matchAll(/›\s+(\S+) \(security (?:check ⚠|note)\)/g)].map(
-        (m) => m[1],
+      const { choices } = JSON.parse(await run(["--dry-run", "--json"], tmp.path));
+      const flagged = choices.filter((s: { security: { status: string } }) =>
+        ["info", "warning"].includes(s.security.status),
       );
       ok(flagged.length > 0);
-      ok(output.includes("Security checks"));
-      for (const skill of flagged) {
-        ok(
-          new RegExp(`\\| ${skill}\\s+\\| (?:warning|info)\\s+\\|`).test(output),
-          `missing row for ${skill}`,
-        );
+      const checks = output.split("Security checks")[1]?.replace(/\s+/g, " ");
+      ok(checks);
+      for (const { name, security } of flagged) {
+        const tag = security.status === "warning" ? "! Warning" : "i Note";
+        ok(checks.includes(tag + " " + name), "missing review for " + name);
+        for (const finding of security.findings)
+          ok(checks.includes(finding), "missing finding for " + name);
       }
     });
   });

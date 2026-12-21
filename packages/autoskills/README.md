@@ -13,7 +13,7 @@ npx autoskills --dry-run
 npx autoskills
 ```
 
-The menu lets you review changes, apply recommendations, explore the catalog, run diagnostics or open the dashboard. In the review list, press `n` to select new skills, `u` for updates or `r` to restore the default selection.
+The menu lets you review changes, apply recommendations, explore the catalog, run diagnostics or open the dashboard. Use the arrow keys or a number to highlight an action and press Enter to confirm. In the review list, press Space to toggle a skill, Esc to cancel, `n` to select new skills, `u` for updates or `r` to restore the default selection.
 
 ## CLI updates
 
@@ -48,12 +48,14 @@ npx autoskills audit
 npx autoskills context
 ```
 
-- **Dashboard** opens on localhost. Explore the project map, inspect installed skills and agent access, browse the catalog or review updates. Pass `--port 4000 --no-open` to choose a port and launch the browser yourself.
+- **Dashboard** opens on localhost. Switch between descriptions and full files to compare project and global token estimates. Select the Tokens heading to find the largest skills. Each installed skill has an Uninstall button. Confirm its scope and path before removing it. Open Project map to inspect detection, ranking and integrity. Pass `--port 4000 --no-open` to choose a port and launch the browser yourself.
 - **Doctor** shows your stack, available updates, missing or modified skills, broken links, duplicate copies and possible overlaps.
 - **Audit** compares local files to the lock and shows registry reviews, script files, declared tools and possible external commands. Its checks are heuristic. Review instructions before trusting them.
 - **Context** estimates description and full instruction tokens separately, assuming four characters per token. Links to the same target count once. Actual usage depends on the agent.
 
 ## Update, restore or remove
+
+To clear broken links, open **Installed** in the dashboard and select **Clean up**. Filter by project, global installation or agent to narrow the list. Review the paths and confirm. AutoSkills rechecks each link and skips any that have been repaired.
 
 ```sh
 npx autoskills update --dry-run
