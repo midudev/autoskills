@@ -25,6 +25,7 @@ yarn-error.log*
 # generated AI agent skills
 .agents/
 .claude/
+.junie/
 skills-lock.json
 
 # wrangler local state
