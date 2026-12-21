@@ -24,6 +24,7 @@ This project has been hardened against supply chain attacks using [fendo](https:
 ## Tooling
 
 - Use Bun for installs, scripts, formatting (`bun run fmt`) and linting (`bun run lint`). Do not add pnpm, oxfmt, oxlint or Wrangler back.
+- The CLI build type-checks with `bun check` and bundles `main.ts` into `dist/main.js` with `bun build`. The `typescript` package is not needed.
 - `cf` needs Node.js: run it with `bunx cf`, never `bunx --bun cf`.
 
 ## Testing

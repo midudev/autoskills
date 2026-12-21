@@ -2,9 +2,8 @@
   "compilerOptions": {
     "target": "esnext",
     "module": "nodenext",
-    "outDir": "dist",
-    "declaration": false,
-    "rewriteRelativeImportExtensions": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
     "strict": true,
