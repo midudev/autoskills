@@ -213,14 +213,15 @@ export function createDeskRequestListener(opts: DeskOptions) {
           return json(res, 404, { error: "No update available" });
         return json(res, 200, await changes(projectDir, item));
       }
-      if (method === "POST" && path === "/api/remove") {
+      if (method === "POST" && (path === "/api/remove" || path === "/api/clean-broken-links")) {
         const body = (await parseJsonBody(req)) as { ids?: unknown };
         const ids = Array.isArray(body.ids) ? body.ids.filter((id) => typeof id === "string") : [];
         if (ids.length === 0) {
           json(res, 400, { error: "ids required" });
           return;
         }
-        json(res, 200, removeInstalledSkills(ids, inventoryOpts(opts)));
+        const mode = path === "/api/clean-broken-links" ? "broken-links" : "uninstall";
+        json(res, 200, removeInstalledSkills(ids, inventoryOpts(opts), mode));
         return;
       }
 

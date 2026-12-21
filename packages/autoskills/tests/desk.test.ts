@@ -1,7 +1,7 @@
 import { afterEach, describe, it } from "node:test";
-import { equal, match, ok } from "node:assert/strict";
+import { deepStrictEqual, equal, match, ok } from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -143,6 +143,8 @@ describe("desk server", () => {
       ok(Array.isArray(data.recommended));
 
       const skill = data.installed.find((item: { name: string }) => item.name === "desk-skill");
+      equal(skill.tokens.description, 5);
+      equal(skill.tokens.instructions, data.context.instructions);
       const detail = await httpJson(`${desk.url}/api/skills/${skill.id}`);
       equal(detail.status, 200);
       match(JSON.parse(detail.body).body, /Hello/);
@@ -160,6 +162,52 @@ describe("desk server", () => {
     try {
       const res = await httpJson(`${desk.url}/api/snapshot`, { host: "example.com" });
       equal(res.status, 403);
+    } finally {
+      await desk.close();
+    }
+  });
+
+  it("cleans only selected broken links and skips repaired or replaced entries", async () => {
+    const project = join(tmp.path, "project");
+    const home = join(tmp.path, "home");
+    const localDir = join(project, ".agents/skills");
+    const globalDir = join(home, ".claude/skills");
+    mkdirSync(localDir, { recursive: true });
+    mkdirSync(globalDir, { recursive: true });
+    const local = join(localDir, "missing");
+    const global = join(globalDir, "missing");
+    const repaired = join(globalDir, "repaired");
+    const replaced = join(localDir, "replaced");
+    const other = join(project, ".claude/skills/missing");
+    mkdirSync(join(project, ".claude/skills"), { recursive: true });
+    symlinkSync(local, other);
+    for (const link of [local, global, repaired, replaced]) symlinkSync(link + "-target", link);
+    const desk = await startDesk(project, home);
+    try {
+      const snap = await httpJson(`${desk.url}/api/snapshot`);
+      const { installed } = JSON.parse(snap.body);
+      equal(installed.filter((item: { broken: boolean }) => item.broken).length, 5);
+      const ids = [local, global, repaired, replaced].map(skillIdForPath);
+      writeFile(repaired + "-target", "SKILL.md", "# Restored");
+      unlinkSync(replaced);
+      writeFile(replaced, "SKILL.md", "# Replacement");
+      const res = await httpJson(`${desk.url}/api/clean-broken-links`, {
+        method: "POST",
+        body: { ids },
+      });
+      equal(res.status, 200);
+      const result = JSON.parse(res.body);
+      deepStrictEqual(result.removed, ids.slice(0, 2));
+      deepStrictEqual(
+        result.errors.map((e: { id: string }) => e.id),
+        ids.slice(2),
+      );
+      equal(lstatSync(local, { throwIfNoEntry: false }), undefined);
+      equal(lstatSync(global, { throwIfNoEntry: false }), undefined);
+      ok(lstatSync(other).isSymbolicLink());
+      ok(lstatSync(repaired).isSymbolicLink());
+      ok(existsSync(join(repaired, "SKILL.md")));
+      ok(existsSync(join(replaced, "SKILL.md")));
     } finally {
       await desk.close();
     }

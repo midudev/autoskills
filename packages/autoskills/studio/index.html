@@ -5,32 +5,83 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
     <title>autoskills desk</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,650&family=IBM+Plex+Mono:wght@400;500&display=swap"
-      rel="stylesheet"
+      rel="preload"
+      href="/fonts/GeistMono-Variable.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="/fonts/GeistPixel-Square.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
     />
     <link rel="stylesheet" href="/desk.css" />
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
-    <div class="grain" aria-hidden="true"></div>
-
     <header class="top">
-      <div class="brand">
-        <p class="eyebrow">autoskills</p>
-        <h1>Desk</h1>
-      </div>
-      <div>
-        <p class="eyebrow">Project / <span id="project-name"></span></p>
-        <p class="path" id="project-path"></p>
-      </div>
-      <p id="health"></p>
+      <h1>
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          <path
+            fill="currentColor"
+            d="M10 0h4v5h3v3h3v2h4v4h-4v2h-3v3h-3v5h-4v-5H7v-3H4v-2H0v-4h4V8h3V5h3z"
+          />
+          <path d="M10 9h4v6h-4z" fill="#000" /></svg
+        >AutoSkills
+      </h1>
+      <span class="slash">/</span><span id="project-name"></span>
+      <span id="health"></span>
+      <button id="open-map" aria-label="Project map" class="btn">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="m2 6 6-3 8 3 6-3v15l-6 3-8-3-6 3zM8 3v15m8-12v15" /></svg
+        >Project map
+      </button>
     </header>
-    <section class="atlas" aria-label="Project analysis">
-      <div id="map"></div>
-      <div id="details" tabindex="0" aria-live="polite"></div>
+    <dialog id="analysis" aria-label="Project map">
+      <form method="dialog"><button class="btn">Close</button></form>
+      <h2>Project map</h2>
+      <p class="path" id="project-path"></p>
+      <div class="atlas">
+        <div id="map"></div>
+        <div id="details" tabindex="0" aria-live="polite"></div>
+      </div>
+    </dialog>
+    <section class="context" aria-labelledby="usage-title">
+      <div class="context-head">
+        <h2 id="usage-title">Skill context</h2>
+        <button popovertarget="estimate-info" aria-label="How context is estimated" class="info">
+          ?
+        </button>
+        <div id="estimate-info" popover>
+          <strong>Estimated tokens</strong>
+          <p>
+            About 1 token per 4 characters across local skills. Descriptions help agents discover
+            skills. Full files show the cost if every SKILL.md were loaded, including metadata.
+          </p>
+          <p>
+            Linked files count once, under Project if a file appears in both scopes. Actual usage
+            depends on the agent and which skills it loads.
+          </p>
+        </div>
+        <div class="switch" aria-label="Context estimate" role="group">
+          <button data-metric="description" aria-pressed="true">Descriptions</button>
+          <button data-metric="instructions" aria-pressed="false">Full files</button>
+        </div>
+      </div>
+      <div class="usage">
+        <div><strong id="total-tokens">0</strong><span>est. tokens</span></div>
+        <div class="breakdown">
+          <div class="scale" aria-hidden="true"><i></i><i></i></div>
+          <div class="legend">
+            <span class="project">Project <b id="project-tokens"></b></span>
+            <span class="system">Global <b id="global-tokens"></b></span>
+          </div>
+        </div>
+      </div>
     </section>
     <nav class="tabs" aria-label="Views">
       <button type="button" class="tab is-active" data-view="installed" aria-pressed="true">
@@ -49,34 +100,32 @@
 
     <section class="toolbar" aria-label="Filters">
       <label class="search">
-        <span class="sr-only">Search skills</span>
-        <input
-          id="search"
-          type="search"
-          placeholder="Search name, drawer, path…"
-          autocomplete="off"
-        />
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="10" cy="10" r="7" />
+          <path d="m15 15 6 6" /></svg
+        ><span class="sr-only">Search skills</span>
+        <input id="search" type="search" placeholder="Search skills…" autocomplete="off" /><kbd
+          aria-hidden="true"
+          >/</kbd
+        >
       </label>
       <div class="filters is-hidden" id="installed-filters">
-        <fieldset>
-          <legend>Scope</legend>
-          <label><input type="radio" name="scope" value="all" checked /> All</label>
-          <label><input type="radio" name="scope" value="project" /> Project</label>
-          <label><input type="radio" name="scope" value="system" /> System</label>
+        <fieldset class="switch">
+          <legend class="sr-only">Scope</legend>
+          <label><input type="radio" name="scope" value="all" checked />All</label>
+          <label><input type="radio" name="scope" value="project" />Project</label>
+          <label><input type="radio" name="scope" value="system" />Global</label>
         </fieldset>
-        <fieldset>
-          <legend>Kind</legend>
-          <label><input type="radio" name="kind" value="all" checked /> All</label>
-          <label><input type="radio" name="kind" value="folder" /> Folder</label>
-          <label><input type="radio" name="kind" value="file" /> File</label>
-          <label><input type="radio" name="kind" value="symlink" /> Link</label>
-        </fieldset>
-        <label class="drawer-filter">
-          <span>Drawer</span>
-          <select id="drawer">
-            <option value="all">Every drawer</option>
-          </select>
-        </label>
+        <select id="kind" aria-label="Installation type">
+          <option value="all">All types</option>
+          <option value="folder">Folders</option>
+          <option value="file">Files</option>
+          <option value="symlink">Links</option>
+          <option value="broken">Broken links</option>
+        </select>
+        <select id="drawer" aria-label="Agent drawer">
+          <option value="all">All agents</option>
+        </select>
       </div>
       <div class="filters is-hidden" id="suggested-filters">
         <button type="button" class="btn primary" id="install-new" disabled>
@@ -85,9 +134,29 @@
       </div>
     </section>
 
+    <div class="cleanup" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path
+          d="M8 3v3M3 8h3m10 10v3m2-5h3M10 14l4-4M7 11l-3 3a4.25 4.25 0 0 0 6 6l3-3m-2-10 3-3a4.25 4.25 0 0 1 6 6l-3 3"
+        />
+      </svg>
+      <div><strong id="broken-count"></strong><span id="broken-scopes"></span></div>
+      <button
+        id="clean-links"
+        type="button"
+        class="btn"
+        aria-describedby="broken-count broken-scopes"
+      >
+        Clean up
+      </button>
+    </div>
     <p class="status" id="status" role="status"></p>
 
     <main id="main">
+      <div class="headings" id="columns">
+        <button data-sort="name">Skill</button><span>Scope</span><span>Agent</span>
+        <button data-sort="tokens">Tokens</button><span class="sr-only">Actions</span>
+      </div>
       <div id="grid" class="grid"></div>
       <p class="empty is-hidden" id="empty">No skills match the current filters.</p>
     </main>
@@ -97,8 +166,8 @@
       <h2 id="diff-title"></h2>
       <div id="diff-body"></div>
     </dialog>
-    <aside class="sheet" id="sheet" hidden>
-      <div class="sheet-inner" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <dialog class="sheet" id="sheet" aria-labelledby="sheet-title">
+      <div class="sheet-inner">
         <header>
           <p class="eyebrow" id="sheet-meta"></p>
           <h2 id="sheet-title"></h2>
@@ -106,10 +175,11 @@
             ×
           </button>
         </header>
+        <p id="sheet-usage"></p>
         <p class="sheet-desc" id="sheet-desc"></p>
         <p class="sheet-path" id="sheet-path"></p>
         <div class="sheet-actions">
-          <button type="button" class="btn danger" id="sheet-delete">Delete from disk</button>
+          <button type="button" class="btn danger" id="sheet-delete">Uninstall</button>
         </div>
         <div class="sheet-tabs">
           <button type="button" class="chip is-active" data-pane="body">Body</button>
@@ -120,29 +190,21 @@
         <pre id="sheet-source" class="source is-hidden"></pre>
         <ul id="sheet-files" class="files is-hidden"></ul>
       </div>
-    </aside>
+    </dialog>
 
-    <div class="confirm" id="confirm" hidden>
-      <div
-        class="confirm-card"
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="confirm-title"
-      >
-        <h2 id="confirm-title">Delete selected skills?</h2>
-        <p id="confirm-copy">This removes them from disk. There is no undo.</p>
-        <div class="sheet-actions">
-          <button type="button" class="btn" id="confirm-cancel">Cancel</button>
-          <button type="button" class="btn danger" id="confirm-ok">Delete</button>
-        </div>
+    <dialog class="confirm" id="confirm" aria-labelledby="confirm-title">
+      <h2 id="confirm-title">Uninstall skill?</h2>
+      <div id="confirm-copy"></div>
+      <div class="sheet-actions">
+        <button type="button" class="btn" id="confirm-cancel" autofocus>Cancel</button>
+        <button type="button" class="btn danger" id="confirm-ok">Uninstall</button>
       </div>
-    </div>
-
+    </dialog>
     <footer class="keys" aria-label="Keyboard shortcuts">
       <span><kbd>/</kbd> find</span>
       <span><kbd>j</kbd><kbd>k</kbd> move</span>
       <span><kbd>x</kbd> mark</span>
-      <span><kbd>d</kbd> delete</span>
+      <span><kbd>d</kbd> uninstall</span>
       <span><kbd>1</kbd>–<kbd>4</kbd> views</span>
     </footer>
 

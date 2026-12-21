@@ -7,6 +7,7 @@ import {
   rmSync,
   statSync,
   realpathSync,
+  unlinkSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
@@ -30,6 +31,8 @@ export interface InstalledSkill {
   linkTarget: string | null;
   broken: boolean;
   managed: boolean;
+  contentId: string;
+  tokens: { description: number; instructions: number };
   files: string[];
   frontmatter: Record<string, string>;
 }
@@ -205,7 +208,7 @@ function drawerLabel(drawer: string): string {
 function readSkillMarkdown(skillPath: string, kind: SkillKind): string {
   const filePath = kind === "file" ? skillPath : join(skillPath, "SKILL.md");
   try {
-    return readFileSync(filePath, "utf-8").slice(0, MAX_BODY_CHARS);
+    return readFileSync(filePath, "utf-8");
   } catch {
     return "";
   }
@@ -311,15 +314,27 @@ function buildSkill(
   const content = info.broken
     ? ""
     : readSkillMarkdown(abs, kind === "symlink" ? (info.isFile ? "file" : "folder") : kind);
-  const { frontmatter } = parseFrontmatter(content);
+  const { frontmatter } = parseFrontmatter(content.slice(0, MAX_BODY_CHARS));
+  const description = (frontmatter.description || "").trim();
   const fallback = abs.split(/[\\/]/).pop() || "skill";
   const name = skillNameFrom(abs, frontmatter, fallback.replace(/\.md$/i, ""));
   const readKind: SkillKind = kind === "symlink" ? (info.isFile ? "file" : "folder") : kind;
+  let contentId = skillIdForPath(abs);
+  try {
+    contentId = skillIdForPath(realpathSync(readKind === "file" ? abs : join(abs, "SKILL.md")));
+  } catch {
+    // Broken links still need an entry so the user can remove them.
+  }
 
   return {
     id: skillIdForPath(abs),
     name,
-    description: (frontmatter.description || "").trim(),
+    description,
+    contentId,
+    tokens: {
+      description: Math.ceil(description.length / 4),
+      instructions: Math.ceil(content.length / 4),
+    },
     scope,
     drawer,
     agent: agentForDrawer(drawer),
@@ -492,7 +507,9 @@ export function readSkillDetail(id: string, opts: InventoryOptions): SkillDetail
     skill.kind === "file" || (skill.kind === "symlink" && skill.path.toLowerCase().endsWith(".md"))
       ? "file"
       : "folder";
-  const content = skill.broken ? "" : readSkillMarkdown(skill.path, readKind);
+  const content = skill.broken
+    ? ""
+    : readSkillMarkdown(skill.path, readKind).slice(0, MAX_BODY_CHARS);
   const { body } = parseFrontmatter(content);
   return { ...skill, body };
 }
@@ -566,7 +583,25 @@ export interface RemoveResult {
   errors: { id: string; error: string }[];
 }
 
-export function removeInstalledSkills(ids: string[], opts: InventoryOptions): RemoveResult {
+function unlinkBrokenLink(path: string) {
+  // Recheck the entry after confirmation. A permission or I/O error is not a missing target.
+  if (!lstatSync(path).isSymbolicLink()) throw new Error("No longer a link");
+  try {
+    statSync(path);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT" && code !== "ENOTDIR" && code !== "ELOOP") throw error;
+    unlinkSync(path);
+    return;
+  }
+  throw new Error("Link target now exists");
+}
+
+export function removeInstalledSkills(
+  ids: string[],
+  opts: InventoryOptions,
+  mode: "uninstall" | "broken-links" = "uninstall",
+): RemoveResult {
   const inventory = scanInstalledSkills(opts);
   const byId = new Map(inventory.skills.map((skill) => [skill.id, skill]));
   const removed: string[] = [];
@@ -587,6 +622,12 @@ export function removeInstalledSkills(ids: string[], opts: InventoryOptions): Re
       const root = skill.scope === "project" ? opts.projectDir : resolveHomeDir(opts.homeDir);
       if (!isInside(realpathSync(root), realpathSync(dirname(skill.path))))
         throw new Error("Outside project or home");
+      if (mode === "broken-links") {
+        // Never cascade link cleanup into agent copies or the project lock.
+        unlinkBrokenLink(skill.path);
+        removed.push(id);
+        continue;
+      }
       const name = basename(skill.path);
       const canonical = skill.scope === "project" && skill.drawer === ".agents";
       const lock = canonical ? readLock(opts.projectDir) : null;

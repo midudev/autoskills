@@ -1,5 +1,5 @@
 import { describe, it } from "node:test";
-import { equal, match, ok } from "node:assert/strict";
+import { notEqual, equal, match, ok } from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 
@@ -10,6 +10,7 @@ import {
   scanInstalledSkills,
   skillIdForPath,
 } from "../inventory.ts";
+import { contextReport } from "../manager.ts";
 import { useTmpDir, writeFile, writeJson } from "./helpers.ts";
 
 function writeSkill(
@@ -50,6 +51,37 @@ describe("parseFrontmatter", () => {
 
 describe("scanInstalledSkills", () => {
   const tmp = useTmpDir();
+
+  it("counts linked files once and keeps same-name global and project removals separate", () => {
+    const projectDir = join(tmp.path, "project");
+    const homeDir = join(tmp.path, "home");
+    const opts = { projectDir, homeDir };
+    const project = writeSkill(projectDir, ".agents/skills", "shared", "Project");
+    const global = writeSkill(homeDir, ".agents/skills", "shared", "Global skill");
+    mkdirSync(join(projectDir, ".claude/skills"), { recursive: true });
+    const link = join(projectDir, ".claude/skills/shared");
+    symlinkSync(project, link);
+    const { skills } = scanInstalledSkills(opts);
+    const local = skills.find((s) => s.path === project);
+    const alias = skills.find((s) => s.path === link);
+    const system = skills.find((s) => s.path === global);
+    ok(local && alias && system);
+    equal(local.contentId, alias.contentId);
+    notEqual(system.contentId, local.contentId);
+    equal(system.tokens.description, 3);
+    equal(contextReport(skills).description, 2);
+    equal(
+      contextReport(skills).instructions,
+      Math.ceil(readFileSync(join(project, "SKILL.md"), "utf8").length / 4),
+    );
+    equal(removeInstalledSkills([alias.id], opts).removed.length, 1);
+    ok(existsSync(project));
+    equal(removeInstalledSkills([system.id], opts).removed.length, 1);
+    ok(!existsSync(global));
+    ok(existsSync(project));
+    equal(removeInstalledSkills([local.id], opts).removed.length, 1);
+    equal(scanInstalledSkills(opts).skills.length, 0);
+  });
 
   it("finds project folder, file, and symlink skills", () => {
     const project = join(tmp.path, "project");

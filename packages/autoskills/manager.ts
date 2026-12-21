@@ -1,41 +1,24 @@
 import { basename, join } from "node:path";
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { inspectBundle, readLock, checkDrawer } from "./integrity.ts";
 import { loadRegistry, securityCheckForSkillPath } from "./installer.ts";
 import { scanInstalledSkills, type InstalledSkill } from "./inventory.ts";
 import { recommend, type Intent } from "./recommendations.ts";
 
 const scripts = /\.(?:[cm]?[jt]s|py|rb|sh|bash|ps1|cmd|bat|exe|pl|php|wasm)$/i;
-const tokens = (text: string) => Math.ceil(text.length / 4);
+
 export function contextReport(inventory: InstalledSkill[]) {
   const unique = new Map<string, InstalledSkill>();
   for (const item of inventory) {
     if (item.scope !== "project" || item.broken) continue;
-    let target: string;
-    try {
-      target = realpathSync(item.path);
-    } catch {
-      continue;
-    }
-    if (!unique.has(target) || !item.linkTarget) unique.set(target, item);
+    if (!unique.has(item.contentId) || !item.linkTarget) unique.set(item.contentId, item);
   }
-  const entries = [...unique]
-    .map(([path, item]) => {
-      let instructions = 0;
-      try {
-        instructions = tokens(
-          readFileSync(path.endsWith(".md") ? path : join(path, "SKILL.md"), "utf8"),
-        );
-      } catch {
-        /* inaccessible */
-      }
-      return {
-        name: basename(path).replace(/\.md$/i, ""),
-        agent: item.agent,
-        description: tokens(item.description),
-        instructions,
-      };
-    })
+  const entries = [...unique.values()]
+    .map((item) => ({
+      name: item.name,
+      agent: item.agent,
+      ...item.tokens,
+    }))
     .sort((a, b) => b.instructions - a.instructions);
   const names = new Set(entries.map((e) => e.name));
   const overlaps = [
