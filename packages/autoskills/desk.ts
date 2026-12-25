@@ -8,11 +8,20 @@ import type { AddressInfo } from "node:net";
 import { detectAgents } from "./lib.ts";
 import { projectReport } from "./manager.ts";
 import { changes } from "./changes.ts";
+import { changePlugin, claudePlugins, setSyncedSkills } from "./claude-settings.ts";
+import type { ClaudeRunner } from "./claude-settings.ts";
+import { renderMarkdown } from "./markdown.ts";
 import {
+  agentTargets,
+  buildLibrary,
+  parseFrontmatter,
   readSkillDetail,
   readSkillFile,
   removeInstalledSkills,
+  resolveHomeDir,
   scanInstalledSkills,
+  setSkillAgent,
+  uninstallSkills,
 } from "./inventory.ts";
 import type { InventoryOptions } from "./inventory.ts";
 import { installSkill, loadRegistry, securityCheckForSkillPath } from "./installer.ts";
@@ -42,6 +51,8 @@ export interface DeskOptions {
   port?: number;
   open?: boolean;
   studioDir?: string;
+  /** Replaces the `claude` command in tests. */
+  runClaude?: ClaudeRunner;
 }
 
 function inventoryOpts(opts: DeskOptions): InventoryOptions {
@@ -120,8 +131,10 @@ function snapshot(opts: DeskOptions) {
     projectDir,
     homeDir: inventory.homeDir,
     agents: detectAgents(inventory.homeDir),
-    drawers: inventory.drawers,
     installed: inventory.skills,
+    library: buildLibrary(inventory.skills, inventoryOpts(opts)),
+    plugins: claudePlugins(inventory.homeDir, projectDir) ?? [],
+    agentTargets: agentTargets(inventory.skills, inventoryOpts(opts)),
     detected: [...new Set(report.workspaces.flatMap((w) => w.technologies))],
     combos: report.workspaces.flatMap((w) => w.combos),
     isFrontend: report.workspaces.some((w) => w.isFrontend),
@@ -194,7 +207,13 @@ export function createDeskRequestListener(opts: DeskOptions) {
             json(res, 404, { error: "file not found" });
             return;
           }
-          json(res, 200, file);
+          const files = readSkillDetail(id, inventoryOpts(opts))?.files ?? [];
+          json(res, 200, {
+            ...file,
+            html: /\.(?:md|markdown)$/i.test(file.path)
+              ? renderMarkdown(parseFrontmatter(file.content).body, file.path, files)
+              : null,
+          });
           return;
         }
         const detail = readSkillDetail(id, inventoryOpts(opts));
@@ -202,7 +221,7 @@ export function createDeskRequestListener(opts: DeskOptions) {
           json(res, 404, { error: "skill not found" });
           return;
         }
-        json(res, 200, detail);
+        json(res, 200, { ...detail, html: renderMarkdown(detail.body, "SKILL.md", detail.files) });
         return;
       }
 
@@ -213,16 +232,70 @@ export function createDeskRequestListener(opts: DeskOptions) {
           return json(res, 404, { error: "No update available" });
         return json(res, 200, await changes(projectDir, item));
       }
-      if (method === "POST" && (path === "/api/remove" || path === "/api/clean-broken-links")) {
+      if (
+        method === "POST" &&
+        ["/api/remove", "/api/uninstall", "/api/clean-broken-links"].includes(path)
+      ) {
         const body = (await parseJsonBody(req)) as { ids?: unknown };
         const ids = Array.isArray(body.ids) ? body.ids.filter((id) => typeof id === "string") : [];
         if (ids.length === 0) {
           json(res, 400, { error: "ids required" });
           return;
         }
+        if (path === "/api/uninstall") {
+          json(res, 200, uninstallSkills(ids, inventoryOpts(opts)));
+          return;
+        }
         const mode = path === "/api/clean-broken-links" ? "broken-links" : "uninstall";
         json(res, 200, removeInstalledSkills(ids, inventoryOpts(opts), mode));
         return;
+      }
+
+      if (method === "POST" && path === "/api/agents") {
+        const body = (await parseJsonBody(req)) as Record<string, unknown>;
+        const { id, drawer, enabled } = body;
+        if (typeof id !== "string" || typeof drawer !== "string" || typeof enabled !== "boolean")
+          return json(res, 400, { error: "id, drawer and enabled required" });
+        try {
+          setSkillAgent(id, drawer, enabled, inventoryOpts(opts));
+        } catch (error) {
+          return json(res, 409, { error: (error as Error).message });
+        }
+        return json(res, 200, { ok: true });
+      }
+
+      if (method === "POST" && path === "/api/synced") {
+        const { ids, enabled } = (await parseJsonBody(req)) as Record<string, unknown>;
+        if (!Array.isArray(ids) || !ids.length || typeof enabled !== "boolean")
+          return json(res, 400, { error: "ids and enabled required" });
+        const { skills, homeDir } = scanInstalledSkills(inventoryOpts(opts));
+        const names = buildLibrary(skills, inventoryOpts(opts))
+          .filter((s) => s.plugin === "claude.ai" && ids.includes(s.id))
+          .map((s) => s.name);
+        if (names.length !== new Set(ids).size)
+          return json(res, 404, { error: "Skill not found. Reload and try again" });
+        try {
+          setSyncedSkills(names, enabled, homeDir, projectDir);
+        } catch (error) {
+          return json(res, 409, { error: (error as Error).message });
+        }
+        return json(res, 200, { ok: true });
+      }
+
+      if (method === "POST" && path === "/api/plugins") {
+        const { id, action } = (await parseJsonBody(req)) as Record<string, unknown>;
+        if (
+          typeof id !== "string" ||
+          (action !== "enable" && action !== "disable" && action !== "uninstall")
+        )
+          return json(res, 400, { error: "id and action required" });
+        try {
+          const home = resolveHomeDir(opts.homeDir);
+          await changePlugin(id, action, home, projectDir, opts.runClaude);
+        } catch (error) {
+          return json(res, 409, { error: (error as Error).message });
+        }
+        return json(res, 200, { ok: true });
       }
 
       if (method === "POST" && path === "/api/install") {
@@ -269,7 +342,7 @@ export function createDeskRequestListener(opts: DeskOptions) {
         }[] = [];
         const securityChecks: InstallSecurityCheck[] = [];
         for (const skill of skills) {
-          const result = await installSkill(skill, agents, { projectDir });
+          const result = await installSkill(skill, agents, { projectDir, keepAgents: true });
           if (result.success) {
             installed += 1;
             if (result.securityCheck) securityChecks.push(result.securityCheck);

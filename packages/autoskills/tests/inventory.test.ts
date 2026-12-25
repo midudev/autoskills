@@ -1,14 +1,18 @@
 import { describe, it } from "node:test";
-import { notEqual, equal, match, ok } from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, symlinkSync } from "node:fs";
+import { deepStrictEqual, notEqual, equal, match, ok, throws } from "node:assert/strict";
+import { existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 
 import {
+  agentTargets,
+  buildLibrary,
   isSafeSkillPath,
   parseFrontmatter,
   removeInstalledSkills,
   scanInstalledSkills,
+  setSkillAgent,
   skillIdForPath,
+  uninstallSkills,
 } from "../inventory.ts";
 import { contextReport } from "../manager.ts";
 import { useTmpDir, writeFile, writeJson } from "./helpers.ts";
@@ -40,6 +44,15 @@ describe("parseFrontmatter", () => {
       "---\nname: x\ndescription: >\n  hello\n  world\n---\n",
     );
     equal(frontmatter.description, "hello world");
+  });
+
+  it("unquotes values", () => {
+    const { frontmatter } = parseFrontmatter(
+      `---\nname: "x"\ndescription: "Use \\"this\\" one"\nnote: 'It''s "fine"'\n---\n`,
+    );
+    equal(frontmatter.name, "x");
+    equal(frontmatter.description, 'Use "this" one');
+    equal(frontmatter.note, 'It\'s "fine"');
   });
 
   it("returns the raw document when frontmatter is missing", () => {
@@ -206,5 +219,180 @@ describe("removeInstalledSkills", () => {
     equal(result.removed.length, 0);
     equal(result.errors[0].error, "skill not found");
     ok(existsSync(skillDir));
+  });
+});
+
+describe("library", () => {
+  const tmp = useTmpDir();
+
+  function setup() {
+    const opts = { projectDir: join(tmp.path, "project"), homeDir: join(tmp.path, "home") };
+    mkdirSync(opts.projectDir, { recursive: true });
+    mkdirSync(join(opts.homeDir, ".claude"), { recursive: true });
+    return { ...opts, opts, library: () => buildLibrary(scanInstalledSkills(opts).skills, opts) };
+  }
+
+  it("shows a skill once per scope, whatever the number of links", () => {
+    const { projectDir, homeDir, library } = setup();
+    writeSkill(projectDir, ".agents/skills", "seo");
+    const global = writeSkill(homeDir, ".grok/skills", "seo");
+    mkdirSync(join(homeDir, ".claude/skills"));
+    symlinkSync(global, join(homeDir, ".claude/skills/seo"));
+
+    const skills = library();
+    equal(skills.length, 2);
+    const system = skills.find((s) => s.scope === "system")!;
+    equal(system.id, skillIdForPath(global));
+    deepStrictEqual(
+      system.placements.map((p) => p.drawer),
+      [".grok", ".claude"],
+    );
+  });
+
+  it("finds who made a skill from lockfiles, frontmatter or the plugin", () => {
+    const { projectDir, homeDir, library } = setup();
+    writeSkill(projectDir, ".agents/skills", "locked");
+    writeJson(projectDir, "skills-lock.json", {
+      version: 1,
+      skills: { locked: { source: "owner/repo", sourceType: "github" } },
+    });
+    writeSkill(homeDir, ".agents/skills", "global");
+    writeSkill(homeDir, ".claude/skills", "unrelated");
+    const installedAt = "2026-03-30T11:44:54.264Z";
+    const entry = { source: "acme/skills", installedAt };
+    writeJson(homeDir, ".agents/.skill-lock.json", {
+      version: 3,
+      skills: { global: entry, unrelated: entry },
+    });
+    writeFile(
+      homeDir,
+      ".claude/skills/declared/SKILL.md",
+      '---\nname: declared\nlicense: MIT\nmetadata:\n  author: Ada\n  version: "1.1"\n---\n',
+    );
+    writeSkill(homeDir, ".cursor/plugins/demo/skills", "bundled");
+    writeJson(homeDir, ".cursor/plugins/demo/.cursor-plugin/plugin.json", {
+      author: { name: "Demo Inc" },
+    });
+    const origins = Object.fromEntries(library().map((s) => [s.name, s.origin]));
+    equal(origins.locked.creator, "owner");
+    equal(origins.locked.repo, "owner/repo");
+    equal(origins.global.creator, "acme");
+    equal(origins.global.installedAt, installedAt);
+    equal(origins.unrelated.creator, null);
+    equal(origins.declared.creator, "Ada");
+    equal(origins.declared.version, "1.1");
+    equal(origins.declared.license, "MIT");
+    equal(origins.bundled.creator, "Demo Inc");
+  });
+
+  it("ignores marketplace catalogs and plugins installed for another project", () => {
+    const { projectDir, homeDir, library } = setup();
+    const cache = ".claude/plugins/cache/market";
+    writeSkill(homeDir, ".claude/plugins/marketplaces/market/skills", "catalog");
+    for (const name of ["user", "mine", "other", "stale"])
+      writeSkill(homeDir, `${cache}/${name}/1.0.0/skills`, name);
+    const installPath = (name: string) => join(homeDir, cache, name, "1.0.0");
+    writeJson(homeDir, ".claude/plugins/installed_plugins.json", {
+      version: 2,
+      plugins: {
+        "user@market": [{ scope: "user", installPath: installPath("user") }],
+        "mine@market": [
+          { scope: "local", projectPath: projectDir, installPath: installPath("mine") },
+        ],
+        "other@market": [
+          { scope: "project", projectPath: "/elsewhere", installPath: installPath("other") },
+        ],
+      },
+    });
+    deepStrictEqual(
+      library().map((s) => [s.name, s.plugin]),
+      [
+        ["mine", "mine"],
+        ["user", "user"],
+      ],
+    );
+  });
+
+  it("links and unlinks an agent without touching the files", () => {
+    const { projectDir, opts, library } = setup();
+    const dir = writeSkill(projectDir, ".agents/skills", "seo");
+    const link = join(projectDir, ".claude/skills/seo");
+    const [{ id }] = library();
+
+    setSkillAgent(id, ".claude", true, opts);
+    setSkillAgent(id, ".claude", true, opts);
+    ok(lstatSync(link).isSymbolicLink());
+    ok(existsSync(join(link, "SKILL.md")));
+    equal(library().length, 1);
+
+    setSkillAgent(id, ".claude", false, opts);
+    equal(lstatSync(link, { throwIfNoEntry: false }), undefined);
+    ok(existsSync(join(dir, "SKILL.md")));
+  });
+
+  it("never replaces or deletes real files when changing agents", () => {
+    const { projectDir, homeDir, opts, library } = setup();
+    writeSkill(projectDir, ".agents/skills", "seo");
+    const copy = writeSkill(projectDir, ".claude/skills", "seo", "Another copy");
+    const [{ id }] = library();
+    setSkillAgent(id, ".claude", true, opts);
+    ok(!lstatSync(copy).isSymbolicLink());
+    throws(() => setSkillAgent(id, ".claude", false, opts), /own files/);
+    throws(() => setSkillAgent(id, ".agents", false, opts), /own files/);
+    throws(() => setSkillAgent(id, "../outside", true, opts), /Unknown agent/);
+    ok(existsSync(join(copy, "SKILL.md")));
+
+    symlinkSync(homeDir, join(projectDir, ".junie"));
+    mkdirSync(join(homeDir, ".junie"));
+    throws(() => setSkillAgent(id, ".junie", true, opts), /Unsafe/);
+  });
+
+  it("offers known agents only in the scopes where they read skills", () => {
+    const { projectDir, homeDir, opts } = setup();
+    mkdirSync(join(projectDir, ".github"));
+    writeSkill(projectDir, ".opencode/skills", "seo");
+    const targets = agentTargets(scanInstalledSkills(opts).skills, opts);
+    deepStrictEqual(
+      targets.map((a) => [a.drawer, a.scopes.length]),
+      [
+        [".agents", 2],
+        [".claude", 2],
+        [".opencode", 1],
+      ],
+    );
+    ok(existsSync(homeDir));
+  });
+
+  it("uninstalls the original and every link and copy, but not plugin skills", () => {
+    const { homeDir, opts, library } = setup();
+    writeSkill(homeDir, ".claude/skills/synced/account", "docs");
+    equal(library()[0].plugin, "claude.ai");
+    writeSkill(homeDir, ".agents/skills", "seo");
+    writeSkill(homeDir, ".cursor/skills", "seo", "Another copy");
+    writeSkill(homeDir, ".cursor/plugins/demo/skills", "plugin-skill");
+    const seo = library().find((s) => s.name === "seo")!;
+    setSkillAgent(seo.id, ".claude", true, opts);
+    const plugin = library().find((s) => s.plugin === "demo")!;
+
+    const result = uninstallSkills([seo.id, plugin.id], opts);
+    deepStrictEqual(result.removed, [seo.id]);
+    equal(result.errors[0].id, plugin.id);
+    deepStrictEqual(
+      library().map((s) => s.name),
+      ["docs", "plugin-skill"],
+    );
+  });
+
+  it("keeps the links of a skill whose local edits are protected", () => {
+    const { projectDir, opts, library } = setup();
+    writeSkill(projectDir, ".agents/skills", "seo");
+    writeJson(projectDir, "skills-lock.json", {
+      version: 1,
+      skills: { seo: { sourceType: "autoskills-registry", computedHash: "old" } },
+    });
+    const [{ id }] = library();
+    setSkillAgent(id, ".claude", true, opts);
+    match(uninstallSkills([id], opts).errors[0].error, /Local changes/);
+    equal(library()[0].placements.length, 2);
   });
 });

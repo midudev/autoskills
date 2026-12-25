@@ -41,7 +41,8 @@
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "1.23.0",
-    "@types/node": "26.6.12"
+    "@types/node": "26.6.12",
+    "marked": "18.4.2"
   },
   "engines": {
     "node": ">=24.0.0"

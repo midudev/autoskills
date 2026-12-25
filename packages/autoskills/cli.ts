@@ -6,7 +6,14 @@ import { createInterface } from "node:readline/promises";
 import { detectAgents, workspaceDirs, AGENT_FOLDER_MAP } from "./lib.ts";
 import { projectReport, type Candidate, type Report } from "./manager.ts";
 import { intents, type Intent } from "./recommendations.ts";
-import { removeInstalledSkills, skillIdForPath } from "./inventory.ts";
+import {
+  agentLabel,
+  buildLibrary,
+  removeInstalledSkills,
+  scanInstalledSkills,
+  skillIdForPath,
+  type LibrarySkill,
+} from "./inventory.ts";
 import { changes } from "./changes.ts";
 import { readLock } from "./integrity.ts";
 
@@ -56,6 +63,7 @@ const commands = [
   "add",
   "remove",
   "ui",
+  "list",
 ];
 interface CliOptions {
   cwd: string;
@@ -73,6 +81,7 @@ function showHelp(log: Log) {
     npx autoskills check --json          Check project drift in CI
     npx autoskills audit                 Inspect hashes, scripts and registry reviews
     npx autoskills context               Estimate description and SKILL.md tokens
+    npx autoskills list                  List installed skills by scope and agent
     npx autoskills search [query]        Browse the registry
     npx autoskills add <name...>         Install specific registry skills
     npx autoskills update [name...]      Update managed skills
@@ -201,6 +210,7 @@ function parseArgs(argv: string[], cwd: string) {
     port,
     names: [...new Set(names)],
     agents: agents.length ? agents : detectAgents(),
+    agentsChosen: agents.length > 0,
     flags,
   };
 }
@@ -361,6 +371,43 @@ function diagnose(log: Log, report: Report, audit: boolean, verbose = false, hea
   log();
 }
 
+function listInstalled(log: Log, library: LibrarySkill[]) {
+  const groups: [string, LibrarySkill[]][] = [
+    ["This project", library.filter((s) => !s.plugin && s.scope === "project")],
+    ["Global", library.filter((s) => !s.plugin && s.scope === "system")],
+    ["Plugins and synced", library.filter((s) => s.plugin)],
+  ];
+  for (const [title, skills] of groups) {
+    if (!skills.length) continue;
+    section(log, bold(title), skills.length);
+    for (const s of skills) {
+      const agents = s.placements.filter((p) => !p.broken).map((p) => agentLabel(p.drawer));
+      const where =
+        s.plugin === "claude.ai"
+          ? "Synced from claude.ai"
+          : s.plugin
+            ? s.plugin + " plugin"
+            : agents.join(", ") || "Broken link";
+      paragraph(
+        log,
+        s.name +
+          (s.enabled ? "" : yellow(" off")) +
+          (s.origin.creator ? dim(" by " + s.origin.creator) : ""),
+        2,
+      );
+      paragraph(log, where, 4, s.broken ? yellow : dim);
+      if (!s.broken)
+        paragraph(
+          log,
+          `~${s.tokens.description} tokens per session · ~${s.tokens.instructions} when used`,
+          4,
+        );
+    }
+  }
+  if (!library.length) paragraph(log, "No skills installed yet.", 2);
+  log();
+}
+
 async function ask(question: string) {
   const reader = createInterface({ input: process.stdin, output: process.stdout });
   try {
@@ -399,7 +446,10 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
 
 async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, json: boolean) {
   const tty = terminal && !json;
-  const { command, projectDir, port, agents, intent, names, flags } = parseArgs(argv, cwd);
+  const { command, projectDir, port, agents, agentsChosen, intent, names, flags } = parseArgs(
+    argv,
+    cwd,
+  );
   const dry = flags.has("--dry-run"),
     yes = flags.has("-y") || flags.has("--yes"),
     frozen = flags.has("--frozen-lockfile");
@@ -431,6 +481,10 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
     });
   }
   if (command === "ui") return ui();
+  if (command === "list") {
+    const library = buildLibrary(scanInstalledSkills({ projectDir }).skills, { projectDir });
+    return json ? log(JSON.stringify(library)) : listInstalled(log, library);
+  }
   const report = projectReport(projectDir, intent);
   const { catalog, skills, context } = report;
   const recommendations = report.recommended.filter((s) => !flags.has("--minimal") || s.essential);
@@ -680,6 +734,8 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
     verbose: verbose && !json,
     quiet: json,
     frozen,
+    // Without an explicit --agent, an update must not bring back links the user removed.
+    keepAgents: !agentsChosen && !frozen && action !== "add",
     restore: action === "restore",
   });
   if (result.installed && !frozen && ["install", "apply"].includes(action))

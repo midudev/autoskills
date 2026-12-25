@@ -43,19 +43,22 @@ AutoSkills checks versions, configuration, scripts and a bounded sample of impor
 
 ```sh
 npx autoskills ui
+npx autoskills list
 npx autoskills doctor
 npx autoskills audit
 npx autoskills context
 ```
 
-- **Dashboard** opens on localhost. Switch between descriptions and full files to compare project and global token estimates. Select the Tokens heading to find the largest skills. Each installed skill has an Uninstall button. Confirm its scope and path before removing it. Open Project map to inspect detection, ranking and integrity. Pass `--port 4000 --no-open` to choose a port and launch the browser yourself.
+- **Dashboard** opens on localhost with an overview: what each agent loads every session, the heaviest skills, recommendations for this project and skills you may not need. The other views list every skill once, grouped into this project, global, and plugins or claude.ai sync. Pick an agent in the sidebar to see only what it can load. Sort by estimated tokens per session or per use, and check who made each skill, its repository, version and license when its files say so. Open a skill to turn it on or off for each agent, read its files, update it or uninstall it. Pass `--port 4000 --no-open` to choose a port and launch the browser yourself.
+- **Plugins** has switches for Claude Code plugins and for the skills it syncs from claude.ai, which add to every session. Installed plugins can also be uninstalled. Plugin changes run `claude plugin`, and synced skills use `skillOverrides` in `~/.claude/settings.json`. Synced items can only be removed on claude.ai.
+- **List** prints the same inventory in the terminal. Add `--json` for scripts.
 - **Doctor** shows your stack, available updates, missing or modified skills, broken links, duplicate copies and possible overlaps.
 - **Audit** compares local files to the lock and shows registry reviews, script files, declared tools and possible external commands. Its checks are heuristic. Review instructions before trusting them.
 - **Context** estimates description and full instruction tokens separately, assuming four characters per token. Links to the same target count once. Actual usage depends on the agent.
 
 ## Update, restore or remove
 
-To clear broken links, open **Installed** in the dashboard and select **Clean up**. Filter by project, global installation or agent to narrow the list. Review the paths and confirm. AutoSkills rechecks each link and skips any that have been repaired.
+The dashboard warns you about links to files that no longer exist. Select **Clean up**, review the paths and confirm. AutoSkills rechecks each link and skips any that have been repaired.
 
 ```sh
 npx autoskills update --dry-run
@@ -63,7 +66,7 @@ npx autoskills update astro --diff
 npx autoskills update astro
 ```
 
-Omit the name to update all managed skills or repair missing bundles. AutoSkills protects local edits and skills from other sources. A diff may download verified files into the cache. Long diffs are abbreviated.
+Updates keep the agents each skill already has. Pass `-a` to link more. Omit the name to update all managed skills or repair missing bundles. AutoSkills protects local edits and skills from other sources. A diff may download verified files into the cache. Long diffs are abbreviated.
 
 | Command                        | What it does                                                     |
 | ------------------------------ | ---------------------------------------------------------------- |

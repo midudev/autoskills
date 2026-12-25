@@ -231,6 +231,30 @@ describe("desk server", () => {
     }
   });
 
+  it("turns agents on and off through the API", async () => {
+    const project = join(tmp.path, "project");
+    const home = join(tmp.path, "home");
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    const dir = join(project, ".agents/skills/seo");
+    writeFile(dir, "SKILL.md", "---\nname: seo\n---\n");
+    const link = join(project, ".claude/skills/seo");
+    const desk = await startDesk(project, home);
+    const post = (body: unknown) => httpJson(`${desk.url}/api/agents`, { method: "POST", body });
+    try {
+      const { library } = JSON.parse((await httpJson(`${desk.url}/api/snapshot`)).body);
+      const [{ id }] = library;
+      equal((await post({ id, drawer: ".claude", enabled: true })).status, 200);
+      ok(lstatSync(link).isSymbolicLink());
+      equal((await post({ id, drawer: ".claude", enabled: false })).status, 200);
+      equal(lstatSync(link, { throwIfNoEntry: false }), undefined);
+      equal((await post({ id, drawer: ".claude" })).status, 400);
+      equal((await post({ id, drawer: ".agents", enabled: false })).status, 409);
+      ok(existsSync(join(dir, "SKILL.md")));
+    } finally {
+      await desk.close();
+    }
+  });
+
   it("installs a registry skill through the API", async () => {
     const project = join(tmp.path, "project");
     const home = join(tmp.path, "home");

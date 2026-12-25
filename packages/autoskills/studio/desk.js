@@ -1,718 +1,1169 @@
-import { renderMap, selectStage } from "./map.js";
+const $ = (selector) => document.querySelector(selector);
+
 const state = {
-  snapshot: null,
-  view: "installed",
-  metric: "description",
-  sort: null,
-  direction: 1,
-  maxTokens: 1,
-  stage: "detect",
+  data: null,
+  filter: "home", // home | all | project | system | plugins | discover | agent:<drawer>
   query: "",
-  scope: "all",
-  kind: "all",
-  drawer: "all",
-  cursor: 0,
-  marked: new Set(),
-  detail: null,
-  pane: "body",
-  pendingDelete: null,
+  sort: { key: "name", direction: 1 }, // name | description | instructions (tokens)
+  selected: null, // library id, or registry name for skills in the catalog
+  agent: null, // agent whose context the overview shows
+  checked: new Set(),
+  detail: null, // instructions and files of the selected installed skill
+  file: null,
+  diff: null,
+  busy: false,
 };
 
-const els = {
-  projectName: document.querySelector("#project-name"),
-  projectPath: document.querySelector("#project-path"),
-  installedCount: document.querySelector("#installed-count"),
-  suggestedCount: document.querySelector("#suggested-count"),
-  search: document.querySelector("#search"),
-  drawer: document.querySelector("#drawer"),
-  grid: document.querySelector("#grid"),
-  empty: document.querySelector("#empty"),
-  status: document.querySelector("#status"),
-  sheet: document.querySelector("#sheet"),
-  sheetTitle: document.querySelector("#sheet-title"),
-  sheetMeta: document.querySelector("#sheet-meta"),
-  sheetDesc: document.querySelector("#sheet-desc"),
-  sheetPath: document.querySelector("#sheet-path"),
-  sheetBody: document.querySelector("#sheet-body"),
-  sheetSource: document.querySelector("#sheet-source"),
-  sheetFiles: document.querySelector("#sheet-files"),
-  confirm: document.querySelector("#confirm"),
-  confirmCopy: document.querySelector("#confirm-copy"),
-  cleanup: document.querySelector(".cleanup"),
-  cleanLinks: document.querySelector("#clean-links"),
-  installNew: document.querySelector("#install-new"),
-  installedFilters: document.querySelector("#installed-filters"),
-  suggestedFilters: document.querySelector("#suggested-filters"),
-};
+// ── Helpers ──────────────────────────────────────────────────
 
-let statusTimer;
-function setStatus(message) {
-  clearTimeout(statusTimer);
-  els.status.textContent = message || "";
-  if (message && !message.endsWith("…"))
-    statusTimer = setTimeout(() => {
-      els.status.textContent = "";
-    }, 7000);
-}
-
-function projectLabel(path) {
-  if (!path) return "this project";
-  return path.split(/[\\/]/).filter(Boolean).at(-1) || path;
-}
-
-function escapeHtml(value) {
-  return String(value)
+const escapeHtml = (value) =>
+  String(value)
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
-}
-
-function renderMarkdown(source) {
-  const escaped = escapeHtml(source || "");
-  return escaped
-    .replace(/^### (.+)$/gm, "<h3>$1</h3>")
-    .replace(/^## (.+)$/gm, "<h2>$1</h2>")
-    .replace(/^# (.+)$/gm, "<h1>$1</h1>")
-    .replace(/`([^`]+)`/g, "<code>$1</code>")
-    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-    .replace(/^(?:- |\* )(.+)$/gm, "<li>$1</li>")
-    .replace(/(<li>.*<\/li>\n?)+/g, (block) => `<ul>${block}</ul>`)
-    .replace(/^(?!<h\d|<ul|<li|<p|<\/)(.+)$/gm, "<p>$1</p>");
-}
-
-function visibleItems() {
-  if (!state.snapshot) return [];
-  if (state.view !== "installed") {
-    const q = state.query.trim().toLowerCase();
-    const items =
-      state.view === "catalog"
-        ? state.snapshot.catalog
-        : state.view === "updates"
-          ? state.snapshot.skills.filter((s) => s.status === "update")
-          : state.snapshot.recommended;
-    return items.filter((item) => {
-      if (!q) return true;
-      return [item.name, item.skill, item.sources.join(" ")].join(" ").toLowerCase().includes(q);
-    });
-  }
-
-  const q = state.query.trim().toLowerCase();
-  const items = state.snapshot.installed.filter((item) => {
-    if (state.scope !== "all" && item.scope !== state.scope) return false;
-    if (state.kind === "broken" ? !item.broken : state.kind !== "all" && item.kind !== state.kind)
-      return false;
-    if (state.drawer !== "all" && `${item.scope}:${item.drawer}` !== state.drawer) return false;
-    if (!q) return true;
-    return [item.name, item.description, item.path, item.drawer, item.agent]
-      .join(" ")
-      .toLowerCase()
-      .includes(q);
-  });
-  if (state.sort)
-    items.sort(
-      (a, b) =>
-        state.direction *
-        (state.sort === "name"
-          ? a.name.localeCompare(b.name)
-          : a.tokens[state.metric] - b.tokens[state.metric]),
-    );
-  return items;
-}
-
-function renderDrawerOptions() {
-  const current = state.drawer;
-  const drawers = (state.snapshot?.drawers || []).filter(
-    (d) => state.scope === "all" || d.scope === state.scope,
-  );
-  els.drawer.innerHTML =
-    `<option value="all">All agents</option>` +
-    drawers
-      .map(
-        (drawer) =>
-          `<option value="${escapeHtml(drawer.id)}">${escapeHtml(drawer.label)} · ${scopeName(drawer.scope)} (${drawer.count})</option>`,
-      )
-      .join("");
-  els.drawer.value = drawers.some((drawer) => drawer.id === current) ? current : "all";
-  state.drawer = els.drawer.value;
-}
-
 const number = (value) => value.toLocaleString("en-US");
-const scopeName = (scope) => (scope === "project" ? "Project" : "Global");
-const scopeDot = (scope) => `<span class="scope ${scope}">${scopeName(scope)}</span>`;
+const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+const plural = (n, word) => `${number(n)} ${word}${n === 1 ? "" : "s"}`;
+const breakable = (path) => escapeHtml(path).replaceAll(/[/\\]/g, "$&<wbr>");
+const listNames = new Intl.ListFormat("en", { type: "conjunction" });
 
-function renderUsage() {
-  if (!state.snapshot) return;
-  const sums = { project: 0, system: 0 };
-  // The inventory lists project entries first, including links into global drawers.
-  const counted = new Set();
-  state.maxTokens = 1;
-  for (const item of state.snapshot.installed) {
-    if (item.broken || counted.has(item.contentId)) continue;
-    counted.add(item.contentId);
-    const value = item.tokens[state.metric];
-    sums[item.scope] += value;
-    state.maxTokens = Math.max(state.maxTokens, value);
-  }
-  const total = sums.project + sums.system;
-  document.querySelector("#total-tokens").textContent = number(total);
-  document.querySelector("#project-tokens").textContent = number(sums.project);
-  document.querySelector("#global-tokens").textContent = number(sums.system);
-  const scale = document.querySelector(".scale");
-  scale.style.setProperty("--project", (total ? (100 * sums.project) / total : 0) + "%");
-  scale.classList.toggle("empty-scale", !total);
-  document
-    .querySelectorAll("[data-metric]")
-    .forEach((button) =>
-      button.setAttribute("aria-pressed", String(button.dataset.metric === state.metric)),
-    );
+function shortPath(path) {
+  const { projectDir, homeDir } = state.data;
+  if (path.startsWith(projectDir)) return path.slice(projectDir.length + 1);
+  return path.startsWith(homeDir) ? "~" + path.slice(homeDir.length) : path;
 }
 
-function uninstallButton(item) {
-  return `<button type="button" class="btn uninstall" data-uninstall="${item.id}"
-    aria-label="Uninstall ${escapeHtml(item.name)} · ${scopeName(item.scope)} · ${escapeHtml(item.agent)}" title="Uninstall · ${escapeHtml(item.path)}">
-    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3m-10 0 1 15h12l1-15M10 10v7m4-7v7"/></svg>
-    <span>Uninstall</span></button>`;
+let statusTimer;
+function setStatus(message, sticky = false) {
+  clearTimeout(statusTimer);
+  $("#status").textContent = message;
+  if (message && !sticky) statusTimer = setTimeout(() => setStatus(""), 7000);
 }
 
-function tokensHtml(item) {
-  const n = item.tokens[state.metric];
-  return `<span class="tokens ${item.scope}" title="Estimated tokens · ${state.metric === "description" ? "Description" : "Full file"}">
-    <i aria-hidden="true" style="--amount:${(100 * n) / state.maxTokens}%"></i>${item.broken ? "—" : number(n)}</span>`;
-}
-
-function cardHtml(item, index) {
-  if (state.view === "installed") {
-    const record =
-      item.scope === "project" && item.drawer === ".agents"
-        ? state.snapshot.catalog.find((c) => c.name === projectLabel(item.path))
-        : null;
-    const link = item.kind === "symlink";
-    const note = item.broken
-      ? "Broken link"
-      : record?.status === "update"
-        ? "Update"
-        : record?.security.status === "warning"
-          ? "Warning"
-          : "";
-    return `<article class="card installed${state.marked.has(item.id) ? " is-marked" : ""}" data-index="${index}" data-id="${item.id}">
-      <button class="identity" data-open="${item.id}" title="${escapeHtml(item.path)}">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2h9l5 5v15H5zM14 2v6h5M9 12h6m-6 4h4"/></svg>
-        <span>${escapeHtml(item.name)}${link ? '<small title="Symbolic link"> ↗</small>' : ""}</span>
-        ${note ? `<small class="note">${note}</small>` : ""}
-      </button>
-      ${scopeDot(item.scope)}
-      <span class="agent" title="${escapeHtml(item.drawer)}">${escapeHtml(item.agent)}</span>
-      ${tokensHtml(item)}
-      ${uninstallButton(item)}
-    </article>`;
-  }
-  const action = { available: "Install", update: "Update", missing: "Repair" }[item.status];
-  const local = state.snapshot.installed.find(
-    (s) => s.scope === "project" && s.drawer === ".agents" && projectLabel(s.path) === item.name,
-  );
-  const evidence = [...item.reasons, ...item.workspaces.filter((w) => w !== ".")].join(" · ");
-  const review = item.security.status;
-  return `<article class="card registry" data-index="${index}">
-    <details>
-      <summary><strong>${escapeHtml(item.name)}</strong>
-        <span class="review ${review}">${review === "ok" ? "" : "Review " + review}</span>
-        <small>${escapeHtml(evidence || item.source)}</small>
-      </summary>
-      <div class="more">
-        <p>${escapeHtml(item.source)} @ ${escapeHtml(item.commit.slice(0, 10))} · Review ${review}</p>
-        <p>${escapeHtml([item.security.summary, ...item.security.findings].join(" "))}</p>
-        ${item.agents.length ? `<p>Agents · ${escapeHtml(item.agents.join(", "))}</p>` : ""}
-        ${item.allowedTools ? `<p>Local tools · ${escapeHtml(item.allowedTools)}</p>` : ""}
-        ${item.networkHints.length ? `<p>Possible external commands · ${escapeHtml(item.networkHints.join(", "))}</p>` : ""}
-        ${item.scripts.length ? `<p>Scripts · ${escapeHtml(item.scripts.join(", "))}</p>` : ""}
-        ${item.localHash ? `<p>Local bundle · ${item.managed && item.lockedHash === item.localHash ? "matches lock" : "unverified"}</p>` : ""}
-      </div>
-    </details>
-    <span class="tier">${item.tier}</span>
-    <span class="state ${item.status}">${item.status}</span>
-    ${local ? tokensHtml(local) : "<span></span>"}
-    <div class="actions">
-      ${item.status === "update" ? `<button class="btn" data-diff="${escapeHtml(item.name)}">View diff</button>` : ""}
-      ${action ? `<button class="btn primary" data-install="${escapeHtml(item.skill)}">${action}</button>` : ""}
-      ${local ? uninstallButton(local) : ""}
-    </div>
-  </article>`;
-}
-
-function recommendedNew() {
-  return visibleItems().filter(
-    (s) =>
-      s.status === "available" &&
-      s.tier === "recommended" &&
-      ["ok", "info"].includes(s.security.status),
-  );
-}
-
-const linkCount = (n) => `${n} broken link${n === 1 ? "" : "s"}`;
-
-function renderCleanup(items) {
-  const broken = state.view === "installed" ? items.filter((item) => item.broken) : [];
-  els.cleanup.hidden = broken.length === 0;
-  if (!broken.length) return;
-  const project = broken.filter((item) => item.scope === "project").length;
-  const global = broken.length - project;
-  document.querySelector("#broken-count").textContent = linkCount(broken.length);
-  document.querySelector("#broken-scopes").textContent =
-    project && global ? `${project} project · ${global} global` : scopeName(broken[0].scope);
-  els.cleanLinks.onclick = () => askDelete(broken.map((item) => item.id));
-}
-
-function renderGrid() {
-  const items = visibleItems();
-  renderCleanup(items);
-  document.querySelector("#columns").hidden = state.view !== "installed";
-  for (const button of document.querySelectorAll("[data-sort]")) {
-    button.dataset.order =
-      button.dataset.sort !== state.sort ? "" : state.direction > 0 ? "↑" : "↓";
-    const direction = button.dataset.order
-      ? state.direction > 0
-        ? "ascending"
-        : "descending"
-      : "";
-    button.setAttribute(
-      "aria-label",
-      ["Sort by " + button.textContent, direction].filter(Boolean).join(", "),
-    );
-  }
-  if (state.cursor >= items.length) state.cursor = Math.max(0, items.length - 1);
-  els.grid.innerHTML = items.map((item, index) => cardHtml(item, index)).join("");
-  els.empty.classList.toggle("is-hidden", items.length > 0);
-  const cards = [...els.grid.querySelectorAll(".card")];
-  cards.forEach((card, index) =>
-    card.classList.toggle("is-active", index === state.cursor && state.keyboard),
-  );
-  els.installedCount.textContent = String(state.snapshot?.installed.length || 0);
-  document.querySelector("#catalog-count").textContent = state.snapshot?.catalog.length || 0;
-  document.querySelector("#updates-count").textContent = state.snapshot?.counts.updates || 0;
-  const newCount = state.view === "suggested" ? recommendedNew().length : 0;
-  els.suggestedCount.textContent = String(state.snapshot?.recommended.length || 0);
-  els.installNew.hidden = newCount === 0;
-  els.installNew.textContent =
-    newCount > 0
-      ? `Install ${newCount} reviewed recommendation${newCount === 1 ? "" : "s"}`
-      : "No new reviewed recommendations";
-}
-
-function setView(view) {
-  state.view = view;
-  state.keyboard = false;
-  state.marked.clear();
-  state.cursor = 0;
-  document.querySelectorAll(".tab").forEach((tab) => {
-    const active = tab.dataset.view === view;
-    tab.classList.toggle("is-active", active);
-    tab.setAttribute("aria-pressed", String(active));
-  });
-  els.installedFilters.classList.toggle("is-hidden", view !== "installed");
-  els.suggestedFilters.classList.toggle("is-hidden", view !== "suggested");
-  renderGrid();
-}
-
-async function loadSnapshot() {
-  setStatus("Reading local drawers…");
-  const res = await fetch("/api/snapshot");
-  if (!res.ok) throw new Error("Could not read installed skills");
-  state.snapshot = await res.json();
-  els.projectName.textContent = projectLabel(state.snapshot.projectDir);
-  els.projectPath.textContent = state.snapshot.projectDir;
-  els.projectName.title = state.snapshot.projectDir;
-  renderUsage();
-  renderDrawerOptions();
-  renderMap(state.snapshot);
-  selectStage(state.snapshot, state.stage);
-  setView(state.view);
-  setStatus("");
-}
-
-function closeSheet() {
-  els.sheet.close();
-  state.detail = null;
-}
-
-function showPane(pane) {
-  state.pane = pane;
-  document.querySelectorAll(".sheet-tabs .chip").forEach((chip) => {
-    chip.classList.toggle("is-active", chip.dataset.pane === pane);
-  });
-  els.sheetBody.classList.toggle("is-hidden", pane !== "body");
-  els.sheetSource.classList.toggle("is-hidden", pane !== "source");
-  els.sheetFiles.classList.toggle("is-hidden", pane !== "files");
-}
-
-async function openDetail(id) {
-  const res = await fetch(`/api/skills/${encodeURIComponent(id)}`);
-  if (!res.ok) {
-    setStatus("Could not open that skill.");
-    return;
-  }
-  const detail = await res.json();
-  state.detail = detail;
-  els.sheetTitle.textContent = detail.name;
-  els.sheetMeta.textContent = `${scopeName(detail.scope)} · ${detail.drawer} · ${detail.kind}`;
-  const record =
-    detail.scope === "project" && detail.drawer === ".agents"
-      ? state.snapshot.catalog.find((c) => c.name === projectLabel(detail.path))
-      : null;
-  document.querySelector("#sheet-usage").textContent =
-    `${number(detail.tokens.description)} description tokens · ${number(detail.tokens.instructions)} full file tokens` +
-    (record ? ` · ${record.status} · Registry review ${record.security.status}` : "");
-  els.sheetDesc.textContent = detail.description || "No description in frontmatter.";
-  els.sheetPath.textContent = detail.path;
-  els.sheetBody.innerHTML = renderMarkdown(detail.body || "_Empty skill body._");
-  els.sheetSource.textContent = detail.body || "";
-  els.sheetFiles.innerHTML = (detail.files || [])
-    .map(
-      (file) =>
-        `<li><button type="button" data-file="${escapeHtml(file)}">${escapeHtml(file)}</button></li>`,
-    )
-    .join("");
-  showPane("body");
-  els.sheet.showModal();
-  document.querySelector("#sheet-close").focus();
-}
-
-function closeConfirm() {
-  els.confirm.close();
-  state.pendingDelete = null;
-}
-
-function askDelete(ids) {
-  if (!ids.length) return;
-  const selected = state.snapshot.installed.filter((item) => ids.includes(item.id));
-  if (!selected.length) return;
-  const cleanup = selected.every((item) => item.broken && item.kind === "symlink");
-  state.pendingDelete = { ids: selected.map((item) => item.id), cleanup };
-  document.querySelector("#confirm-ok").textContent = cleanup
-    ? selected.length === 1
-      ? "Remove link"
-      : "Remove links"
-    : "Uninstall";
-  document.querySelector("#confirm-title").textContent = cleanup
-    ? `Remove ${linkCount(selected.length)}?`
-    : selected.length === 1
-      ? `Uninstall ${selected[0].name}?`
-      : `Uninstall ${selected.length} skills?`;
-  els.confirmCopy.innerHTML = cleanup
-    ? `<p>Only links that are still broken will be removed. Skill files stay in place.</p>
-        <ul class="link-list" tabindex="0" aria-label="Links to remove">${selected
-          .map(
-            (item) =>
-              `<li>${scopeDot(item.scope)}<code>${escapeHtml(item.path).replaceAll(/[/\\]/g, "$&<wbr>")}</code></li>`,
-          )
-          .join("")}</ul>`
-    : selected
-        .map(
-          (item) => `<div class="target">${scopeDot(item.scope)}
-    · ${escapeHtml(item.agent)}<code>${escapeHtml(item.path)}</code>
-    <p>${
-      item.kind === "symlink"
-        ? "Only this link will be removed. The original files stay in place."
-        : item.scope === "system"
-          ? "Removes this global skill from disk for all projects."
-          : item.drawer === ".agents"
-            ? "Removes the project skill and its managed agent links or copies."
-            : "Removes this project installation from disk."
-    }</p></div>`,
-        )
-        .join("") + "<p>This cannot be undone.</p>";
-  els.confirm.showModal();
-  document.querySelector("#confirm-cancel").focus();
-}
-
-async function confirmDelete() {
-  if (!state.pendingDelete) return;
-  const { ids, cleanup } = state.pendingDelete;
-  closeConfirm();
-  setStatus(cleanup ? "Cleaning up links…" : "Uninstalling…");
-  const res = await fetch(cleanup ? "/api/clean-broken-links" : "/api/remove", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ids }),
-  });
-  const result = await res.json();
-  if (!res.ok) {
-    setStatus(result.error || "Delete failed");
-    return;
-  }
-  state.marked.clear();
-  closeSheet();
-  await loadSnapshot();
-  const failed = result.errors?.length || 0;
-  if (cleanup) {
-    if (state.kind === "broken" && !visibleItems().length) {
-      state.kind = "all";
-      document.querySelector("#kind").value = "all";
-      renderGrid();
-    }
-    const skipped = failed ? ` · ${failed} skipped · ${result.errors[0].error}` : "";
-    setStatus(`Removed ${linkCount(result.removed.length)}${skipped}`);
-    return;
-  }
-  setStatus(
-    failed
-      ? `Removed ${result.removed.length}, ${failed} failed · ${result.errors[0]?.error}`
-      : `Removed ${result.removed.length} skill${result.removed.length === 1 ? "" : "s"}`,
-  );
-}
-
-async function installSkills(skills) {
-  if (!skills.length) return;
-  setStatus(`Installing ${skills.length} skill${skills.length === 1 ? "" : "s"}…`);
-  const notices = state.snapshot.catalog.filter(
-    (c) => skills.includes(c.skill) && ["warning", "pending"].includes(c.security.status),
-  );
-  if (
-    notices.length &&
-    !window.confirm(
-      notices
-        .map((c) => c.name + " · " + [c.security.summary, ...c.security.findings].join(" "))
-        .join("\n") + "\nContinue?",
-    )
-  )
-    return setStatus("Cancelled");
-  const res = await fetch("/api/install", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      skills,
-      agents: state.snapshot?.agents || [],
-      acceptedReviews: notices.map((item) => item.registryHash),
-    }),
-  });
-  const result = await res.json();
-  if (!res.ok) {
-    setStatus(result.error || "Install failed");
-    return;
-  }
-  await loadSnapshot();
-  setStatus(
-    result.failed
-      ? `Installed ${result.installed}, ${result.failed} failed · ${result.errors[0]?.stderr}`
-      : `Installed ${result.installed} skill${result.installed === 1 ? "" : "s"}`,
-  );
-}
-
-function currentId() {
-  const items = visibleItems();
-  const item = items[state.cursor];
-  if (!item) return null;
-  return item.id;
-}
-
-async function showDiff(name) {
-  const dialog = document.querySelector(".diff-dialog");
-  document.querySelector("#diff-title").textContent = name;
-  const body = document.querySelector("#diff-body");
-  body.textContent = "Comparing verified bundles…";
-  dialog.showModal();
-  try {
-    const response = await fetch("/api/changes", {
+async function api(path, body) {
+  const res = await fetch(
+    path,
+    body && {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name }),
-    });
-    const files = await response.json();
-    if (!response.ok) throw new Error(files.error);
-    body.innerHTML = files
+      body: JSON.stringify(body),
+    },
+  );
+  const result = await res.json();
+  if (!res.ok) throw new Error(result.error || "Request failed");
+  return result;
+}
+
+// ── Model ────────────────────────────────────────────────────
+
+const agentOf = (drawer) => drawer.split("/")[0];
+const labelOf = (drawer) =>
+  state.data.agentTargets.find((a) => a.drawer === drawer)?.label ||
+  drawer.replace(/^\./, "").replace(/^./, (c) => c.toUpperCase());
+
+/** Whether an agent can load a skill, directly or by reading the shared folder. */
+function reaches(skill, agent) {
+  if (!skill.enabled) return false;
+  return skill.placements.some(
+    (p) =>
+      !p.broken &&
+      (agentOf(p.drawer) === agent.drawer || (agent.readsShared && p.drawer === ".agents")),
+  );
+}
+
+/** Registry record of a skill installed in this project, if AutoSkills knows it. */
+function recordOf(skill) {
+  if (skill.scope !== "project" || !skill.placements.some((p) => p.drawer === ".agents")) return;
+  const record = state.data.catalog.find((c) => c.name === skill.folder);
+  return record?.managed ? record : undefined;
+}
+
+function inFilter(skill, filter) {
+  if (filter === "all") return true;
+  if (filter === "plugins") return !!skill.plugin;
+  if (filter.startsWith("agent:")) {
+    const agent = state.data.agentTargets.find((a) => a.drawer === filter.slice(6));
+    return !!agent && reaches(skill, agent);
+  }
+  return !skill.plugin && skill.scope === filter;
+}
+
+const matches = (...fields) =>
+  fields.join(" ").toLowerCase().includes(state.query.trim().toLowerCase());
+
+function visibleSkills() {
+  const { key, direction } = state.sort;
+  const skills = state.data.library.filter(
+    (s) =>
+      inFilter(s, state.filter) &&
+      matches(s.name, s.description, s.plugin || "", s.origin.creator || ""),
+  );
+  // The library already comes sorted by name.
+  if (key === "name") return direction > 0 ? skills : skills.toReversed();
+  return skills.sort((a, b) => direction * (a.tokens[key] - b.tokens[key]));
+}
+
+const selectedSkill = () => state.data.library.find((s) => s.id === state.selected);
+
+function whereText(skill) {
+  if (skill.plugin === "claude.ai") return "Synced from claude.ai";
+  if (skill.plugin) return `${skill.plugin} plugin`;
+  const drawers = [...new Set(skill.placements.map((p) => agentOf(p.drawer)))];
+  const names = drawers.map(labelOf);
+  return names.length > 3
+    ? `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`
+    : names.join(", ");
+}
+
+function badgeOf(skill) {
+  if (skill.broken) return ["Broken link", "bad"];
+  if (!skill.enabled) return ["Off", ""];
+  const status = recordOf(skill)?.status;
+  if (status === "update") return ["Update", "new"];
+  if (status === "modified") return ["Edited", ""];
+  return null;
+}
+
+// ── Rendering ────────────────────────────────────────────────
+
+function render() {
+  const focused = document.activeElement?.dataset?.key;
+  // Replacing the content of a scrolled area makes browsers lose its position.
+  const scrolled = [$("main"), $(".side")].map((area) => [area, area.scrollTop]);
+  renderNav();
+  renderNotices();
+  renderList();
+  renderSelection();
+  renderDetail();
+  if (focused && !document.querySelector("dialog[open]"))
+    document.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+  for (const [area, top] of scrolled) area.scrollTop = top;
+}
+
+function renderNav() {
+  const { library, agentTargets, catalog } = state.data;
+  const count = (filter) => library.filter((s) => inFilter(s, filter)).length;
+  const item = (filter, label, n) =>
+    `<li><button data-key="nav:${escapeHtml(filter)}" data-filter="${escapeHtml(filter)}"
+      ${state.filter === filter ? 'aria-current="page"' : ""}>
+      <span>${escapeHtml(label)}</span><span class="count">${n}</span></button></li>`;
+  const scopes = [
+    ["all", "All"],
+    ["project", "Project"],
+    ["system", "Global"],
+    ["plugins", "Plugins"],
+  ];
+  const agents = agentTargets
+    .map((a) => ["agent:" + a.drawer, a.label])
+    .filter(([filter]) => count(filter) || state.filter === filter);
+  $("#nav").innerHTML = `
+    <ul class="scopes">${item("home", "Overview", "")}${scopes.map(([f, label]) => item(f, label, count(f))).join("")}</ul>
+    ${agents.length ? `<h2 class="by-agent">Agents</h2><ul class="by-agent">${agents.map(([f, label]) => item(f, label, count(f))).join("")}</ul>` : ""}
+    <ul class="discover">${item("discover", "Discover", catalog.length)}</ul>`;
+  // Narrow windows have no room for the agent list, so they get this menu instead.
+  $("#agent").hidden = ["home", "discover"].includes(state.filter) || !agents.length;
+  $(".search").hidden = state.filter === "home";
+  $("#agent").innerHTML =
+    `<option value="all">Any agent</option>` +
+    agents
       .map(
-        (f) =>
-          `<h3>${escapeHtml(f.file)} · ${f.change}</h3><pre>${(f.lines || []).map((line) => `<span class="${line.startsWith("+") ? "plus" : "minus"}">${escapeHtml(line)}</span>`).join("\n")}</pre>${f.truncated ? "Preview limited" : ""}`,
+        ([f, label]) =>
+          `<option value="${escapeHtml(f)}">${escapeHtml(label)} (${count(f)})</option>`,
       )
       .join("");
-  } catch (err) {
-    body.textContent = err.message;
-  }
+  $("#agent").value = state.filter.startsWith("agent:") ? state.filter : "all";
 }
 
-function bind() {
-  document.querySelector("#open-map").onclick = () =>
-    document.querySelector("#analysis").showModal();
-  for (const button of document.querySelectorAll("[data-metric]")) {
-    button.onclick = () => {
-      state.metric = button.dataset.metric;
-      renderUsage();
-      renderGrid();
-    };
+const FILTERS = {
+  all: ["All installed", ""],
+  project: ["This project", "Only available inside this project"],
+  system: ["Global", "Available in every project"],
+  plugins: ["Plugins and synced", "Turn off what you do not need in Claude Code"],
+};
+
+function renderHead(skills) {
+  const { data, filter } = state;
+  if (filter === "home") {
+    $("#title").textContent = "Overview";
+    $("#summary").textContent = data.detected.length
+      ? `This project uses ${listNames.format(data.detected)}`
+      : "";
+    return;
   }
-  for (const button of document.querySelectorAll("[data-sort]")) {
-    button.onclick = () => {
-      const field = button.dataset.sort;
-      state.direction = field === state.sort ? -state.direction : field === "tokens" ? -1 : 1;
-      state.sort = field;
-      state.cursor = 0;
-      renderGrid();
-    };
+  if (filter === "discover") {
+    $("#title").textContent = "Discover";
+    $("#summary").textContent = data.detected.length
+      ? `Detected in this project: ${listNames.format(data.detected)}`
+      : "No known technologies detected in this project";
+    return;
   }
-  const map = document.querySelector("#map");
-  function activate(event) {
-    const step = event.target.closest("[data-step]")?.dataset.step;
-    if (!step) return;
-    event.preventDefault();
-    state.stage = step;
-    selectStage(state.snapshot, step);
-  }
-  map.addEventListener("click", activate);
-  map.addEventListener("keydown", (event) => {
-    if (["Enter", " "].includes(event.key)) activate(event);
-  });
+  const agent = filter.startsWith("agent:") && filter.slice(6);
+  const [title, note] =
+    agent === ".agents"
+      ? ["Shared", "Lives in .agents/skills, which several agents read"]
+      : agent
+        ? [labelOf(agent), "Everything this agent can load here"]
+        : FILTERS[filter];
+  // Agents keep every description in context, so this is what the installed skills always cost.
+  const tokens = skills.reduce((sum, s) => sum + s.tokens.description, 0);
+  $("#title").textContent = title;
+  $("#summary").textContent = [
+    note,
+    !skills.length
+      ? ""
+      : plural(skills.length, "skill") + (agent ? `, ~${number(tokens)} tokens per session` : ""),
+  ]
+    .filter(Boolean)
+    .join(". ");
+}
 
-  document.querySelectorAll(".tab").forEach((tab) => {
-    tab.addEventListener("click", () => setView(tab.dataset.view));
-  });
+function brokenPlacements() {
+  return state.data.library.flatMap((s) => s.placements.filter((p) => p.broken));
+}
 
-  els.search.addEventListener("input", () => {
-    state.query = els.search.value;
-    state.cursor = 0;
-    renderGrid();
-  });
+function renderNotices() {
+  const { skills } = state.data;
+  const updates = skills.filter((s) => s.status === "update").length;
+  const missing = skills.filter((s) => s.status === "missing").length;
+  const broken = brokenPlacements().length;
+  const notice = (text, action, label) =>
+    `<div class="notice"><span>${text}</span>
+      <button class="btn ${action === "update-all" ? "primary" : ""}" data-key="notice:${action}" data-action="${action}">${label}</button></div>`;
+  const showProject = ["home", "all", "project"].includes(state.filter);
+  $("#notices").innerHTML =
+    (updates && showProject
+      ? notice(`${plural(updates, "update")} available`, "update-all", "Update all")
+      : "") +
+    (missing && showProject
+      ? notice(
+          `${plural(missing, "skill")} in skills-lock.json but not on disk`,
+          "restore-missing",
+          "Reinstall",
+        )
+      : "") +
+    (broken && state.filter !== "discover"
+      ? notice(`${plural(broken, "link")} to files that no longer exist`, "clean-links", "Clean up")
+      : "");
+}
 
-  document.querySelectorAll("input[name=scope]").forEach((input) => {
-    input.addEventListener("change", () => {
-      if (input.checked) {
-        state.scope = input.value;
-        renderDrawerOptions();
-        state.cursor = 0;
-        renderGrid();
-      }
-    });
-  });
+const tokenCell = (skill, key, label) =>
+  `<span class="tokens ${key}">${skill.broken ? "" : compact.format(skill.tokens[key])}<span class="sr-only"> tokens ${label}</span></span>`;
 
-  document.querySelector("#kind").onchange = (event) => {
-    state.kind = event.target.value;
-    state.cursor = 0;
-    renderGrid();
+function columnsHtml() {
+  const column = (key, label) => {
+    const active = state.sort.key === key;
+    const order = state.sort.direction > 0 ? "ascending" : "descending";
+    return `<button class="${key}" data-key="sort:${key}" data-sort="${key}"
+      aria-label="Sort by ${key === "name" ? "name" : label.toLowerCase().replace("/", " per ")}${active ? ", " + order : ""}">${label}${
+        active ? `<span aria-hidden="true">${state.sort.direction > 0 ? " ↑" : " ↓"}</span>` : ""
+      }</button>`;
   };
+  return `<div class="columns">${column("name", "Name")}<span class="agents-column">Agents</span>
+    ${column("description", "Tokens/session")}${column("instructions", "Tokens/use")}</div>`;
+}
 
-  els.drawer.addEventListener("change", () => {
-    state.drawer = els.drawer.value;
-    state.cursor = 0;
-    renderGrid();
-  });
+const TRASH = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5" /></svg>`;
 
-  els.grid.addEventListener("click", (event) => {
-    const uninstall = event.target.closest("[data-uninstall]");
-    if (uninstall) return askDelete([uninstall.dataset.uninstall]);
-    const diff = event.target.closest("[data-diff]");
-    if (diff) return showDiff(diff.dataset.diff);
-    if (event.target.closest("details")) return;
-    const install = event.target.closest("[data-install]");
-    if (install) {
-      event.preventDefault();
-      installSkills([install.dataset.install]).catch((err) => setStatus(err.message));
-      return;
+const removeButton = (skill) =>
+  `<button class="remove" data-key="remove:${skill.id}" data-uninstall="${skill.id}"
+    aria-label="Uninstall ${escapeHtml(skill.name)}" title="Uninstall">
+    ${TRASH}</button>`;
+
+const syncedSwitch = (skill, key = "synced") =>
+  `<input type="checkbox" role="switch" data-key="${key}:${skill.id}" data-synced="${skill.id}"
+    ${skill.enabled ? "checked" : ""} aria-label="${escapeHtml(skill.name)} in Claude Code" />`;
+
+const pluginSwitch = (plugin, key = "plugin") =>
+  `<input type="checkbox" role="switch" data-key="${key}:${escapeHtml(plugin.id)}"
+    data-plugin="${escapeHtml(plugin.id)}" ${plugin.enabled ? "checked" : ""}
+    aria-label="${escapeHtml(plugin.name)} plugin" />`;
+
+function pluginRow(plugin) {
+  const id = escapeHtml(plugin.id);
+  const count = state.data.library.filter((s) => s.pluginId === plugin.id).length;
+  const facts = [
+    plugin.scope === "synced" ? "Synced from claude.ai" : `From ${plugin.source}`,
+    { project: "only in this project", local: "only in this project" }[plugin.scope],
+    count ? plural(count, "skill") : "no skills",
+  ].filter(Boolean);
+  return `<li class="row plugin ${plugin.enabled ? "" : "off"}">
+    <div class="open"><span class="name">${escapeHtml(plugin.name)}${plugin.version ? ` <small>${escapeHtml(plugin.version)}</small>` : ""}${plugin.enabled ? "" : ` <em class="badge">Off</em>`}</span>
+      <span class="desc">${escapeHtml(facts.join(", "))}</span></div>
+    ${pluginSwitch(plugin)}
+    ${
+      plugin.scope === "synced"
+        ? "<span></span>"
+        : `<button class="remove" data-key="remove-plugin:${id}" data-uninstall-plugin="${id}"
+            aria-label="Uninstall ${escapeHtml(plugin.name)} plugin" title="Uninstall plugin">${TRASH}</button>`
+    }</li>`;
+}
+
+function syncedSection(skills) {
+  if (!skills.length) return "";
+  const on = skills.filter((s) => s.enabled).length;
+  return `<section><div class="bar"><h2>Synced from claude.ai <span class="count">${skills.length}</span></h2>
+    <button class="btn" data-key="synced-all" data-action="${on ? "synced-off" : "synced-on"}">${on ? "Turn all off" : "Turn all on"}</button></div>
+    <ul>${skills.map(skillRow).join("")}</ul></section>`;
+}
+
+function skillRow(skill) {
+  const badge = badgeOf(skill);
+  const id = escapeHtml(skill.id);
+  return `<li class="row ${skill.enabled ? "" : "off"}" ${state.selected === skill.id ? "data-selected" : ""}>
+    ${
+      skill.plugin
+        ? "<span></span>"
+        : `<label class="check"><input type="checkbox" data-key="check:${id}" data-check="${id}"
+            ${state.checked.has(skill.id) ? "checked" : ""}
+            aria-label="Select ${escapeHtml(skill.name)}" /></label>`
     }
-    const card = event.target.closest(".card");
-    if (!card) return;
-    state.cursor = Number(card.dataset.index);
-    if (state.view === "installed") openDetail(card.dataset.id);
-  });
+    <button class="open" data-key="row:${id}" data-open="${id}" ${state.selected === skill.id ? 'aria-current="true"' : ""}>
+      <span class="name">${escapeHtml(skill.name)}${skill.origin.creator ? ` <small>${escapeHtml(skill.origin.creator)}</small>` : ""}${badge ? ` <em class="badge ${badge[1]}">${badge[0]}</em>` : ""}</span>
+      <span class="desc">${escapeHtml(skill.description || "No description")}</span>
+      <span class="where">${escapeHtml(whereText(skill))}</span>
+      ${tokenCell(skill, "description", "per session")}
+      ${tokenCell(skill, "instructions", "when used")}
+    </button>
+    ${skill.plugin === "claude.ai" ? syncedSwitch(skill) : skill.plugin ? "<span></span>" : removeButton(skill)}</li>`;
+}
 
-  els.installNew.addEventListener("click", () => {
-    const skills = recommendedNew().map((item) => item.skill);
-    installSkills(skills).catch((err) => setStatus(err.message));
-  });
+/** Why a skill is recommended, like "For Bun, found in bun.lock". */
+function reasonText(item) {
+  if (!item.sources.length) return "";
+  const evidence = item.reasons.filter((r) => !item.sources.includes(r));
+  return (
+    `For ${listNames.format(item.sources)}` +
+    (evidence.length ? `, found in ${listNames.format(evidence)}` : "")
+  );
+}
 
-  document.querySelector("#sheet-close").addEventListener("click", closeSheet);
-  document.querySelector("#sheet-delete").addEventListener("click", () => {
-    if (state.detail) askDelete([state.detail.id]);
-  });
-  document.querySelectorAll(".sheet-tabs .chip").forEach((chip) => {
-    chip.addEventListener("click", () => showPane(chip.dataset.pane));
-  });
-  els.sheetFiles.addEventListener("click", async (event) => {
-    const button = event.target.closest("[data-file]");
-    if (!button || !state.detail) return;
-    const res = await fetch(
-      `/api/skills/${encodeURIComponent(state.detail.id)}/file?path=${encodeURIComponent(button.dataset.file)}`,
-    );
-    if (!res.ok) return;
-    const file = await res.json();
-    els.sheetSource.textContent = file.content;
-    showPane("source");
-  });
+function catalogRow(item) {
+  const name = escapeHtml(item.name);
+  const installed = item.status !== "available";
+  const review = { warning: "Has warnings", pending: "Not reviewed" }[item.security.status];
+  return `<li class="row catalog" ${state.selected === item.name ? "data-selected" : ""}>
+    <button class="open" data-key="row:${name}" data-open="${name}" ${state.selected === item.name ? 'aria-current="true"' : ""}>
+      <span class="name">${name} <small>${escapeHtml(item.source.split("/")[0])}</small>${review ? ` <em class="badge">${review}</em>` : ""}</span>
+      <span class="desc">${escapeHtml(reasonText(item) || item.source)}</span>
+    </button>
+    ${
+      installed
+        ? `<span class="fixed">Installed</span>`
+        : `<button class="btn" data-key="install:${name}" data-install="${name}" aria-label="Install ${name}">Install</button>`
+    }</li>`;
+}
 
-  document.querySelector("#confirm-cancel").addEventListener("click", closeConfirm);
-  document
-    .querySelector("#confirm-ok")
-    .addEventListener("click", () => confirmDelete().catch((err) => setStatus(err.message)));
-  els.sheet.addEventListener("click", (event) => {
-    if (event.target === els.sheet) closeSheet();
-  });
-  els.confirm.addEventListener("click", (event) => {
-    if (event.target === els.confirm) closeConfirm();
-  });
+const section = (title, rows) =>
+  rows.length
+    ? `<section><h2>${title} <span class="count">${rows.length}</span></h2><ul>${rows.join("")}</ul></section>`
+    : "";
 
-  document.addEventListener("keydown", (event) => {
-    if (
-      document.querySelector("dialog[open], :popover-open") ||
-      event.defaultPrevented ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.altKey
+// ── Overview ─────────────────────────────────────────────────
+
+// Fixed colors, so a source looks the same whichever agent is shown.
+const SOURCES = [
+  ["project", "This project", "project"],
+  ["system", "Global", "system"],
+  ["synced", "claude.ai", "plugins"],
+  ["plugin", "Plugins", "plugins"],
+];
+const sourceOf = (skill) =>
+  skill.plugin ? (skill.plugin === "claude.ai" ? "synced" : "plugin") : skill.scope;
+const sessionTokens = (skills) => skills.reduce((sum, s) => sum + s.tokens.description, 0);
+const loadedBy = (agent) => state.data.library.filter((s) => !s.broken && reaches(s, agent));
+
+function donutHtml(parts, total) {
+  const GAP = parts.length > 1 ? 0.8 : 0;
+  let start = 0;
+  const arcs = parts.map(({ id, tokens }) => {
+    const share = (100 * tokens) / total;
+    const arc = `<circle class="arc ${id}" data-source="${id}" cx="60" cy="60" r="50" pathLength="100"
+      stroke-dasharray="${Math.max(0.4, share - GAP)} 100" stroke-dashoffset="${-start}" />`;
+    start += share;
+    return arc;
+  });
+  return `<div class="donut"><svg viewBox="0 0 120 120" aria-hidden="true">${arcs.join("")}</svg>
+    <p><strong id="donut-value">${number(total)}</strong><span id="donut-label">tokens per session</span></p></div>`;
+}
+
+function heavyRow(skill) {
+  const source = sourceOf(skill);
+  const [, label] = SOURCES.find(([id]) => id === source);
+  return `<li data-source="${source}"><button class="heavy-open" data-key="heavy:${skill.id}" data-open="${skill.id}">
+      <i class="${source}"></i><span class="heavy-name">${escapeHtml(skill.name)}<small>${label}</small></span>
+      ${tokenCell(skill, "description", "per session")}${tokenCell(skill, "instructions", "when used")}</button>
+    ${skill.plugin === "claude.ai" ? syncedSwitch(skill, "heavy-synced") : skill.plugin ? "<span></span>" : removeButton(skill)}</li>`;
+}
+
+function contextHtml() {
+  const agents = state.data.agentTargets.filter(
+    (a) => a.drawer !== ".agents" && sessionTokens(loadedBy(a)),
+  );
+  if (!agents.length) return "";
+  const cost = (agent) => sessionTokens(loadedBy(agent));
+  const agent =
+    agents.find((a) => a.drawer === state.agent) ||
+    agents.reduce((a, b) => (cost(b) > cost(a) ? b : a));
+  const skills = loadedBy(agent);
+  const total = sessionTokens(skills);
+  const parts = SOURCES.map(([id, label, filter]) => {
+    const own = skills.filter((s) => sourceOf(s) === id);
+    return { id, label, filter, count: own.length, tokens: sessionTokens(own) };
+  }).filter((p) => p.tokens);
+  const heaviest = skills
+    .toSorted((a, b) => b.tokens.description - a.tokens.description)
+    .slice(0, 6);
+  return `<div class="cards">
+    <section class="card"><div class="bar"><h2>What loads every session</h2>
+      <select id="home-agent" data-key="home-agent" aria-label="Agent">${agents
+        .map(
+          (a) =>
+            `<option value="${escapeHtml(a.drawer)}" ${a === agent ? "selected" : ""}>${escapeHtml(a.label)}</option>`,
+        )
+        .join("")}</select></div>
+      <div class="context">${donutHtml(parts, total)}
+        <ul class="legend">${parts
+          .map(
+            (
+              p,
+            ) => `<li><button data-key="source:${p.id}" data-source="${p.id}" data-filter="${p.filter}"
+              data-tokens="${p.tokens}" data-label="${p.label}">
+              <i class="${p.id}"></i><span>${p.label}<small>${plural(p.count, "skill")}</small></span>
+              <span class="value">${number(p.tokens)}<small>${Math.round((100 * p.tokens) / total)}%</small></span></button></li>`,
+          )
+          .join("")}</ul></div></section>
+    <section class="card"><h2>Heaviest skills</h2>
+      <p class="note">${
+        skills.length > heaviest.length
+          ? `These ${heaviest.length} are ${Math.round((100 * sessionTokens(heaviest)) / total)}% of what ${escapeHtml(agent.label)} loads every session`
+          : "Every skill this agent loads"
+      }</p>
+      <div class="heavy-head" aria-hidden="true"><span>Tokens/session</span><span>Tokens/use</span></div>
+      <ul class="heavy">${heaviest.map(heavyRow).join("")}</ul></section></div>`;
+}
+
+const suggestions = () => state.data.recommended.filter((i) => i.status === "available");
+
+/** Project skills that AutoSkills cannot relate to anything found in the project. */
+function unrelatedSkills() {
+  return state.data.library.filter(
+    (s) => s.scope === "project" && !s.plugin && state.data.unmatched.includes(s.folder),
+  );
+}
+
+function homeHtml() {
+  const suggested = suggestions();
+  const unrelated = unrelatedSkills();
+  return `${contextHtml()}
+    <section><div class="bar"><h2>Recommended for this project</h2>${
+      suggested.length > 1
+        ? `<button class="btn" data-key="install-all" data-action="install-suggested">Install all ${suggested.length}</button>`
+        : ""
+    }</div>${
+      suggested.length
+        ? `<ul>${suggested.map(catalogRow).join("")}</ul>`
+        : `<p class="none">${
+            state.data.detected.length
+              ? "You already have every skill we recommend for this stack."
+              : "We could not detect the technologies of this project."
+          } <button class="link" data-filter="discover">Browse the catalog</button></p>`
+    }</section>
+    ${
+      unrelated.length
+        ? `<section><h2>You may not need these</h2>
+          <p class="note">They are in this project, but nothing we detected uses them.</p>
+          <ul>${unrelated.map(skillRow).join("")}</ul></section>`
+        : ""
+    }`;
+}
+
+/** Point at one part of the chart, or at the total when there is none. */
+function highlightSource(id) {
+  const chart = $(".context");
+  if (!chart) return;
+  const item = id && chart.querySelector(`button[data-source="${id}"]`);
+  for (const arc of chart.querySelectorAll(".arc"))
+    arc.classList.toggle("dim", !!item && arc.dataset.source !== id);
+  const buttons = [...chart.querySelectorAll("button[data-source]")];
+  const total = buttons.reduce((sum, b) => sum + Number(b.dataset.tokens), 0);
+  $("#donut-value").textContent = number(item ? Number(item.dataset.tokens) : total);
+  $("#donut-label").textContent = item ? item.dataset.label : "tokens per session";
+}
+
+function renderList() {
+  let html;
+  if (state.filter === "home") {
+    renderHead([]);
+    html = homeHtml();
+  } else if (state.filter === "discover") {
+    const found = (item) => matches(item.name, item.skill, item.sources.join(" "));
+    const suggested = suggestions().filter(found);
+    const rest = state.data.catalog.filter((i) => !suggested.includes(i) && found(i));
+    renderHead([]);
+    html =
+      section("Recommended for this project", suggested.map(catalogRow)) +
+      section("Everything else", rest.map(catalogRow));
+  } else {
+    const skills = visibleSkills();
+    renderHead(state.data.library.filter((s) => inFilter(s, state.filter)));
+    const rows = (test) => skills.filter(test).map(skillRow);
+    html =
+      (state.filter === "plugins"
+        ? section(
+            "Plugins",
+            state.data.plugins
+              .filter((p) => matches(p.name, p.source))
+              .toSorted((a, b) => a.name.localeCompare(b.name))
+              .map(pluginRow),
+          )
+        : "") +
+      (skills.length ? columnsHtml() : "") +
+      section(
+        "This project",
+        rows((s) => !s.plugin && s.scope === "project"),
+      ) +
+      section(
+        "Global",
+        rows((s) => !s.plugin && s.scope === "system"),
+      ) +
+      section(
+        "Skills from plugins",
+        rows((s) => s.plugin && s.plugin !== "claude.ai"),
+      ) +
+      syncedSection(skills.filter((s) => s.plugin === "claude.ai"));
+  }
+  $("#list").dataset.view = state.filter;
+  $("#list").innerHTML =
+    html ||
+    (state.query
+      ? `<p class="empty">Nothing matches “${escapeHtml(state.query)}”.</p>`
+      : `<div class="empty"><p>No skills here yet.</p>
+          <button class="btn" data-filter="discover">Discover skills</button></div>`);
+}
+
+function renderSelection() {
+  const bar = $("#selection");
+  bar.hidden = !state.checked.size;
+  bar.innerHTML = `<span>${state.checked.size} selected</span>
+    <button class="btn" data-key="clear" data-action="clear-selection">Clear</button>
+    <button class="btn danger" data-key="uninstall-many" data-action="uninstall-selected">Uninstall</button>`;
+}
+
+function agentRow(skill, agent) {
+  const { drawer, label } = agent;
+  const own = skill.placements.find((p) => p.drawer === drawer);
+  const shared = skill.placements.some((p) => p.drawer === ".agents" && !p.broken);
+  const source = skill.placements[0];
+  let note = "";
+  let control;
+  if (own === source && own.kind !== "symlink") {
+    note = "Original files";
+    control = `<span class="fixed">On</span>`;
+  } else if (own && own.kind !== "symlink") {
+    note = "Has its own copy";
+    control = `<button class="btn" data-key="copy:${own.id}" data-remove-copy="${own.id}">Remove copy</button>`;
+  } else if (!own && agent.readsShared && shared) {
+    note = "Reads it from Shared";
+    control = `<span class="fixed">On</span>`;
+  } else {
+    if (own) note = own.broken ? "Broken link" : "Linked";
+    control = `<input type="checkbox" role="switch" data-key="agent:${escapeHtml(drawer)}"
+      data-agent="${escapeHtml(drawer)}" ${own ? "checked" : ""}
+      ${skill.broken && !own ? "disabled" : ""} aria-label="${escapeHtml(label)}" />`;
+  }
+  return `<li><span>${escapeHtml(label)}${note ? `<small>${note}</small>` : ""}</span>${control}</li>`;
+}
+
+function agentsHtml(skill) {
+  if (skill.plugin === "claude.ai")
+    return `<ul class="agents"><li><span>Claude Code</span>${syncedSwitch(skill, "detail-synced")}</li></ul>
+      <p>It comes from your claude.ai account. Turn it off here for every project, or remove it on claude.ai.</p>`;
+  const plugin = state.data.plugins.find((p) => p.id === skill.pluginId);
+  if (plugin) {
+    const count = state.data.library.filter((s) => s.pluginId === plugin.id).length;
+    return `<ul class="agents"><li><span>Claude Code</span>${pluginSwitch(plugin, "detail-plugin")}</li></ul>
+      <p>It comes with the <strong>${escapeHtml(plugin.name)}</strong> plugin. The switch turns off the whole plugin${count > 1 ? ` and its ${count} skills` : ""}.</p>
+      ${
+        plugin.scope === "synced"
+          ? "<p>To remove it, use your claude.ai account.</p>"
+          : `<div class="actions"><button class="btn danger" data-key="detail-remove-plugin" data-uninstall-plugin="${escapeHtml(plugin.id)}">Uninstall plugin</button></div>`
+      }`;
+  }
+  if (skill.plugin)
+    return `<p>Comes with the <strong>${escapeHtml(skill.plugin)}</strong> plugin for
+      ${escapeHtml(labelOf(agentOf(skill.placements[0].drawer)))}. Use that agent to update or remove the plugin.</p>`;
+  const agents = state.data.agentTargets.filter((a) => a.scopes.includes(skill.scope));
+  const on = agents.filter(
+    (a) => reaches(skill, a) || skill.placements.some((p) => p.drawer === a.drawer),
+  );
+  const main = agents.filter(
+    (a) => on.includes(a) || [".agents", ".claude", ".codex", ".cursor"].includes(a.drawer),
+  );
+  const more = agents.filter((a) => !main.includes(a));
+  const rows = (items) =>
+    `<ul class="agents">${items.map((a) => agentRow(skill, a)).join("")}</ul>`;
+  return (
+    rows(main) +
+    (more.length
+      ? `<details id="more-agents"><summary>${plural(more.length, "more agent")}</summary>${rows(more)}</details>`
+      : "")
+  );
+}
+
+function factsHtml(facts) {
+  return facts
+    .filter(([, value]) => value)
+    .map(([key, value]) => `<div><dt>${key}</dt><dd>${value}</dd></div>`)
+    .join("");
+}
+
+const repoLink = (repo) =>
+  `<a href="https://github.com/${escapeHtml(repo)}" target="_blank" rel="noreferrer">${escapeHtml(repo)}</a>`;
+
+function originFacts(origin) {
+  const date = (value) =>
+    value && !Number.isNaN(Date.parse(value))
+      ? new Date(value).toLocaleDateString("en", { dateStyle: "medium" })
+      : "";
+  const [installed, updated] = [date(origin.installedAt), date(origin.updatedAt)];
+  return [
+    ["Creator", escapeHtml(origin.creator || "Not stated in its files")],
+    ["Repository", origin.repo && repoLink(origin.repo)],
+    ["Version", origin.version && escapeHtml(origin.version)],
+    ["License", origin.license && escapeHtml(origin.license)],
+    ["Installed", installed],
+    ["Updated", updated !== installed && updated],
+  ];
+}
+
+function registryFacts(item) {
+  const { security } = item;
+  const review = {
+    ok: "No issues found",
+    info: "Reviewed, with notes",
+    warning: "Has warnings",
+    pending: "Not reviewed yet",
+  }[security.status];
+  const facts = [
+    ["Security review", [review, security.summary, ...security.findings].join(". ")],
+    ["Scripts", item.scripts.join(", ")],
+    ["External commands", item.networkHints.join(", ")],
+  ];
+  return `<dl>${facts
+    .filter(([, value]) => value)
+    .map(([key, value]) => `<div><dt>${key}</dt><dd>${escapeHtml(value)}</dd></div>`)
+    .join("")}</dl>`;
+}
+
+function diffHtml() {
+  if (!state.diff) return "";
+  return `<section><h3>Changes in this update</h3>${state.diff
+    .map(
+      (f) => `<p class="path">${breakable(f.file)} (${f.change})</p>
+      ${
+        f.lines?.length
+          ? `<pre class="diff">${f.lines.map((l) => `<span class="${l.startsWith("+") ? "plus" : "minus"}">${escapeHtml(l)}</span>`).join("")}</pre>`
+          : ""
+      }${f.truncated ? "<p>Only the first lines are shown.</p>" : ""}`,
     )
-      return;
-    const typing =
-      event.target === els.search ||
-      event.target.tagName === "INPUT" ||
-      event.target.tagName === "SELECT";
-    if (event.key === "Escape" && typing) els.search.blur();
-    if (event.target.closest("button,summary") && event.key === "Enter") return;
-    if (event.key === "/" && !typing) {
-      event.preventDefault();
-      els.search.focus();
-      return;
+    .join("")}</section>`;
+}
+
+function filesHtml(skill) {
+  if (skill.broken || state.detail?.id !== skill.id) return "";
+  const { files } = state.detail;
+  const current = state.file?.path || "SKILL.md";
+  const { html, content } = state.file || state.detail;
+  const others = files.filter((f) => f !== "SKILL.md");
+  const picker = others.length
+    ? `<select id="file" data-key="file" aria-label="File">${["SKILL.md", ...others]
+        .map(
+          (f) =>
+            `<option ${f === current ? "selected" : ""} value="${escapeHtml(f)}">${escapeHtml(f)}</option>`,
+        )
+        .join("")}</select>`
+    : "";
+  return `<section id="contents"><div class="bar"><h3>Contents</h3>${picker}</div>
+    <div class="prose">${html ?? `<pre tabindex="0">${escapeHtml(content)}</pre>`}</div></section>`;
+}
+
+function installedDetail(skill) {
+  const record = recordOf(skill);
+  const update = record?.status === "update";
+  const scope = skill.plugin
+    ? whereText(skill)
+    : skill.scope === "project"
+      ? "Installed in this project"
+      : "Installed globally, for every project";
+  return `
+    <p class="lead">${escapeHtml(skill.description || "No description.")}</p>
+    ${
+      skill.plugin
+        ? ""
+        : `<div class="actions">
+      ${update ? `<button class="btn primary" data-key="update" data-action="update">Update</button>` : ""}
+      ${update && !state.diff ? `<button class="btn" data-key="diff" data-action="diff">See changes</button>` : ""}
+      <button class="btn danger" data-key="uninstall" data-action="uninstall">Uninstall</button></div>`
     }
-    if (typing) return;
-    if (["x", "d"].includes(event.key)) {
-      const row = event.target.closest(".installed");
-      if (row) state.cursor = Number(row.dataset.index);
+    ${record?.status === "modified" ? "<p>You have edited this skill, so AutoSkills will not update or uninstall it.</p>" : ""}
+    ${diffHtml()}
+    <section><h3>Available to</h3>${agentsHtml(skill)}</section>
+    <section><h3>Tokens</h3><dl class="cost">
+      <div><dt>Per session</dt><dd>~${number(skill.tokens.description)}</dd></div>
+      <div><dt>When used</dt><dd>~${number(skill.tokens.instructions)}</dd></div>
+    </dl><p>Agents always load the description. They read the full SKILL.md only when they use the skill.</p></section>
+    <section><h3>Origin</h3><dl>${factsHtml(originFacts(skill.origin))}</dl></section>
+    <section><h3>Details</h3><dl>
+      <div><dt>Scope</dt><dd>${scope}</dd></div>
+      <div><dt>Location</dt><dd class="path">${breakable(shortPath(skill.placements[0].path))}</dd></div>
+    </dl>${record ? registryFacts(record) : ""}</section>
+    ${filesHtml(skill)}`;
+}
+
+function catalogDetail(item) {
+  const agents = state.data.agents.map((a) =>
+    a === "universal" ? "Shared" : labelOf("." + a.replace(/-(code|cli)$/, "")),
+  );
+  return `
+    ${item.sources.length ? `<p class="lead">${escapeHtml(reasonText(item))}.</p>` : ""}
+    ${
+      item.status === "available"
+        ? `<div class="actions"><button class="btn primary" data-key="install" data-action="install">Install in this project</button></div>
+           <p>Installs for ${escapeHtml(listNames.format(agents))}. You can change the agents afterwards.</p>`
+        : `<p>Already in this project.</p>`
     }
-    if (event.key === "1") setView("installed");
-    if (event.key === "2") setView("suggested");
-    if (event.key === "3") setView("updates");
-    if (event.key === "4") setView("catalog");
-    if (event.key === "j" || event.key === "k") {
-      event.target.closest("button,summary")?.blur();
-      const rows = els.grid.querySelectorAll(".card");
-      if (!rows.length) return;
-      rows[state.cursor]?.classList.remove("is-active");
-      state.keyboard = true;
-      state.cursor = Math.max(
-        0,
-        Math.min(rows.length - 1, state.cursor + (event.key === "j" ? 1 : -1)),
-      );
-      rows[state.cursor].classList.add("is-active");
-      rows[state.cursor].scrollIntoView({ block: "nearest" });
-    }
-    if (event.key === "Enter" && state.view === "installed") {
-      const id = currentId();
-      if (id) openDetail(id);
-    }
-    if (event.key === "x" && state.view === "installed") {
-      const id = currentId();
-      if (!id) return;
-      if (state.marked.has(id)) state.marked.delete(id);
-      else state.marked.add(id);
-      renderGrid();
-    }
-    if (event.key === "d" && state.view === "installed") {
-      const ids = state.marked.size
-        ? visibleItems()
-            .map((s) => s.id)
-            .filter((id) => state.marked.has(id))
-        : currentId()
-          ? [currentId()]
-          : [];
-      askDelete(ids);
-    }
+    <section><h3>Origin</h3><dl>${factsHtml([
+      ["Creator", escapeHtml(item.source.split("/")[0])],
+      ["Repository", repoLink(item.source)],
+      ["Commit", escapeHtml(item.commit.slice(0, 7))],
+    ])}</dl></section>
+    <section><h3>Details</h3>${registryFacts(item)}</section>`;
+}
+
+function renderDetail() {
+  const panel = $("#detail");
+  const skill = selectedSkill();
+  const item = skill || state.data.catalog.find((c) => c.name === state.selected);
+  panel.hidden = !item;
+  document.body.classList.toggle("has-detail", !!item);
+  if (!item) return panel.replaceChildren();
+  const same = panel.dataset.id === state.selected;
+  const scroll = same ? panel.scrollTop : 0;
+  const expanded = same && $("#more-agents")?.open;
+  panel.dataset.id = state.selected;
+  panel.innerHTML = `<header><h2 id="detail-title">${escapeHtml(item.name)}</h2>
+    <button class="close" data-key="close" data-action="close" aria-label="Close details">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg></button></header>
+    ${skill ? installedDetail(skill) : catalogDetail(item)}`;
+  if (expanded && $("#more-agents")) $("#more-agents").open = true;
+  panel.scrollTop = scroll;
+}
+
+// ── Actions ──────────────────────────────────────────────────
+
+async function reload() {
+  state.data = await api("/api/snapshot");
+  const name = state.data.projectDir.split(/[\\/]/).findLast(Boolean);
+  $("#project").textContent = name;
+  $("#project").title = state.data.projectDir;
+  const ids = new Set(state.data.library.map((s) => s.id));
+  state.checked = new Set([...state.checked].filter((id) => ids.has(id)));
+  if (!ids.has(state.selected) && !state.data.catalog.some((c) => c.name === state.selected))
+    state.selected = null;
+  render();
+}
+
+/** Run one change at a time, then show what is really on disk. */
+async function change(progress, task) {
+  if (state.busy) return;
+  state.busy = true;
+  setStatus(progress, true);
+  let message;
+  try {
+    message = await task();
+  } catch (error) {
+    message = error.message;
+  }
+  try {
+    await reload();
+  } catch (error) {
+    message = error.message;
+  }
+  state.busy = false;
+  setStatus(message);
+}
+
+function confirmAction({ title, body, action, danger }) {
+  const dialog = $("#confirm");
+  $("#confirm-title").textContent = title;
+  $("#confirm-body").innerHTML = body;
+  $("#confirm-ok").textContent = action;
+  $("#confirm-ok").className = "btn " + (danger ? "danger" : "primary");
+  dialog.returnValue = "";
+  dialog.showModal();
+  return new Promise((resolve) => {
+    dialog.addEventListener("close", () => resolve(dialog.returnValue === "ok"), { once: true });
   });
 }
 
-bind();
-loadSnapshot().catch((err) => setStatus(err.message));
+async function open(id) {
+  state.selected = id;
+  state.detail = state.file = state.diff = null;
+  render();
+  if (!selectedSkill()) return;
+  try {
+    const detail = await api("/api/skills/" + encodeURIComponent(id));
+    if (state.selected !== id) return;
+    state.detail = detail;
+    render();
+  } catch (error) {
+    setStatus(error.message);
+  }
+}
+
+async function openFile(path) {
+  const id = state.selected;
+  try {
+    const url = `/api/skills/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}`;
+    const file = path === "SKILL.md" ? null : await api(url);
+    if (state.selected !== id) return;
+    state.file = file;
+    render();
+  } catch (error) {
+    setStatus(error.message);
+  }
+}
+
+function closeDetail() {
+  const id = state.selected;
+  state.selected = null;
+  render();
+  document.querySelector(`[data-key="${CSS.escape("row:" + id)}"]`)?.focus();
+}
+
+function setFilter(filter) {
+  // A detail stays open only while moving between lists of installed skills.
+  if ([filter, state.filter].some((f) => ["home", "discover"].includes(f))) state.selected = null;
+  state.filter = filter;
+  // Never leave skills selected that the list no longer shows.
+  state.checked.clear();
+  render();
+  $("main").scrollTop = 0;
+}
+
+async function uninstall(ids) {
+  const skills = state.data.library.filter((s) => ids.includes(s.id) && !s.plugin);
+  if (!skills.length) return;
+  const hasGlobal = skills.some((s) => s.scope === "system");
+  const ok = await confirmAction({
+    title:
+      skills.length === 1 ? `Uninstall ${skills[0].name}?` : `Uninstall ${skills.length} skills?`,
+    body: `<ul class="targets">${skills
+      .map(
+        (s) => `<li><strong>${escapeHtml(s.name)}</strong>
+        <span>${s.scope === "project" ? "This project" : "Global"}: ${escapeHtml(whereText(s))}</span></li>`,
+      )
+      .join("")}</ul>
+      <p>${hasGlobal ? "Global skills disappear from every project. " : ""}The files are deleted from disk.</p>`,
+    action: "Uninstall",
+    danger: true,
+  });
+  if (!ok) return;
+  await change("Uninstalling…", async () => {
+    const { removed, errors } = await api("/api/uninstall", { ids: skills.map((s) => s.id) });
+    const done = removed.length ? `Uninstalled ${plural(removed.length, "skill")}. ` : "";
+    if (!errors.length) return done;
+    const failed = errors.map((e) => skills.find((s) => s.id === e.id)?.name);
+    return `${done}Could not uninstall ${listNames.format(failed)}: ${errors[0].error}`;
+  });
+}
+
+const RELOAD = "Run /reload-plugins or restart open Claude Code sessions to apply it.";
+
+const setSynced = (skills, enabled) =>
+  change("Saving…", async () => {
+    await api("/api/synced", { ids: skills.map((s) => s.id), enabled });
+    const what = skills.length === 1 ? skills[0].name : plural(skills.length, "skill");
+    return `Turned ${enabled ? "on" : "off"} ${what} in Claude Code`;
+  });
+
+const setPlugin = (plugin, enabled) =>
+  change("Saving…", async () => {
+    await api("/api/plugins", { id: plugin.id, action: enabled ? "enable" : "disable" });
+    return `Turned ${enabled ? "on" : "off"} ${plugin.name}. ${RELOAD}`;
+  });
+
+async function uninstallPlugin(id) {
+  const plugin = state.data.plugins.find((p) => p.id === id);
+  const skills = state.data.library.filter((s) => s.pluginId === id);
+  const ok = await confirmAction({
+    title: `Uninstall the ${plugin.name} plugin?`,
+    body: `${skills.length ? `<p>Its skills go with it: ${escapeHtml(listNames.format(skills.map((s) => s.name)))}.</p>` : ""}
+      <p>${plugin.scope === "user" ? "It disappears from every project" : "It disappears from this project"}, along with its commands, hooks and saved data.</p>`,
+    action: "Uninstall",
+    danger: true,
+  });
+  if (!ok) return;
+  await change("Uninstalling…", async () => {
+    await api("/api/plugins", { id, action: "uninstall" });
+    return `Uninstalled ${plugin.name}. ${RELOAD}`;
+  });
+}
+
+async function removeCopy(id) {
+  const skill = selectedSkill();
+  const copy = skill.placements.find((p) => p.id === id);
+  const ok = await confirmAction({
+    title: `Remove the ${labelOf(copy.drawer)} copy?`,
+    body: `<p class="path">${breakable(shortPath(copy.path))}</p>
+      <p>These files are deleted from disk. The other copies of ${escapeHtml(skill.name)} stay.</p>`,
+    action: "Remove copy",
+    danger: true,
+  });
+  if (!ok) return;
+  await change("Removing copy…", async () => {
+    const { errors } = await api("/api/remove", { ids: [id] });
+    return errors.length ? errors[0].error : `Removed the ${labelOf(copy.drawer)} copy`;
+  });
+}
+
+async function cleanLinks() {
+  const broken = brokenPlacements();
+  const ok = await confirmAction({
+    title: `Remove ${plural(broken.length, "broken link")}?`,
+    body: `<ul class="targets">${broken.map((p) => `<li class="path">${breakable(shortPath(p.path))}</li>`).join("")}</ul>
+      <p>They point to files that no longer exist. No skill files are deleted.</p>`,
+    action: "Remove links",
+  });
+  if (!ok) return;
+  await change("Cleaning up…", async () => {
+    const { removed, errors } = await api("/api/clean-broken-links", {
+      ids: broken.map((p) => p.id),
+    });
+    return (
+      `Removed ${plural(removed.length, "link")}` +
+      (errors.length ? `. Skipped ${errors.length}: ${errors[0].error}` : "")
+    );
+  });
+}
+
+async function install(items, updating, follow = false) {
+  const risky = items.filter((i) => ["warning", "pending"].includes(i.security.status));
+  const verb = updating ? "Update" : "Install";
+  if (risky.length) {
+    const ok = await confirmAction({
+      title: "Check these before continuing",
+      body: `<ul class="targets">${risky
+        .map(
+          (i) => `<li><strong>${escapeHtml(i.name)}</strong>
+          <span>${escapeHtml([i.security.summary, ...i.security.findings].join(" "))}</span></li>`,
+        )
+        .join("")}</ul>`,
+      action: `${verb} anyway`,
+    });
+    if (!ok) return;
+  }
+  await change(updating ? "Updating…" : "Installing…", async () => {
+    const result = await api("/api/install", {
+      skills: items.map((i) => i.skill),
+      agents: state.data.agents,
+      acceptedReviews: risky.map((i) => i.registryHash),
+    });
+    state.diff = state.detail = state.file = null;
+    const done = result.installed
+      ? `${updating ? "Updated" : "Installed"} ${plural(result.installed, "skill")}. `
+      : "";
+    return result.failed
+      ? `${done}${result.failed} failed: ${result.errors[0].stderr || result.errors[0].output}`
+      : done;
+  });
+  if (updating) {
+    if (selectedSkill()) await open(state.selected);
+    return;
+  }
+  if (!follow) return;
+  // Land on the installed skill, where its agents can be changed.
+  const added = state.data.library.find(
+    (s) => s.scope === "project" && !s.plugin && s.folder === items[0].name,
+  );
+  if (!added) return;
+  setFilter("project");
+  await open(added.id);
+  document.querySelector(`[data-key="row:${added.id}"]`)?.scrollIntoView({ block: "nearest" });
+}
+
+const syncedSkills = (enabled) =>
+  visibleSkills().filter((s) => s.plugin === "claude.ai" && s.enabled !== enabled);
+
+const actions = {
+  "synced-off": () => setSynced(syncedSkills(false), false),
+  "synced-on": () => setSynced(syncedSkills(true), true),
+  close: closeDetail,
+  uninstall: () => uninstall([state.selected]),
+  "uninstall-selected": () => uninstall([...state.checked]),
+  "clear-selection": () => {
+    state.checked.clear();
+    render();
+  },
+  "clean-links": cleanLinks,
+  "update-all": () =>
+    install(
+      state.data.skills.filter((s) => s.status === "update"),
+      true,
+    ),
+  "restore-missing": () =>
+    install(
+      state.data.skills.filter((s) => s.status === "missing"),
+      true,
+    ),
+  update: () => install([recordOf(selectedSkill())], true),
+  install: () =>
+    install(
+      state.data.catalog.filter((c) => c.name === state.selected),
+      false,
+      true,
+    ),
+  "install-suggested": () => install(suggestions(), false),
+  diff: async () => {
+    const id = state.selected;
+    setStatus("Comparing versions…", true);
+    const diff = await api("/api/changes", { name: selectedSkill().folder });
+    setStatus("");
+    if (state.selected !== id) return;
+    state.diff = diff;
+    render();
+  },
+};
+
+// ── Events ───────────────────────────────────────────────────
+
+document.addEventListener("click", (event) => {
+  const link = event.target.closest("a[data-file]");
+  if (link) {
+    event.preventDefault();
+    openFile(link.dataset.file).then(() => {
+      $("#contents")?.scrollIntoView();
+      $("#file")?.focus({ preventScroll: true });
+    });
+    return;
+  }
+  const button = event.target.closest("button");
+  if (!button) return;
+  const { filter, open: id, action, sort, removeCopy: copy } = button.dataset;
+  const { uninstall: target, install: name } = button.dataset;
+  const run = async () => {
+    if (button.dataset.uninstallPlugin) await uninstallPlugin(button.dataset.uninstallPlugin);
+    else if (target) await uninstall([target]);
+    else if (name)
+      await install(
+        state.data.catalog.filter((c) => c.name === name),
+        false,
+      );
+    else if (sort) {
+      // Biggest first is what people look for in tokens.
+      const first = sort === "name" ? 1 : -1;
+      state.sort = {
+        key: sort,
+        direction: state.sort.key === sort ? -state.sort.direction : first,
+      };
+      render();
+    } else if (filter) setFilter(filter);
+    else if (id) await open(id);
+    else if (copy) await removeCopy(copy);
+    else if (action) await actions[action]();
+  };
+  run().catch((error) => setStatus(error.message));
+});
+
+document.addEventListener("change", async (event) => {
+  const input = event.target;
+  if (input.dataset.check) {
+    if (input.checked) state.checked.add(input.dataset.check);
+    else state.checked.delete(input.dataset.check);
+    renderSelection();
+  } else if (input.dataset.synced || input.dataset.plugin) {
+    const enabled = input.checked;
+    if (state.busy) {
+      input.checked = !enabled;
+      return;
+    }
+    const { synced, plugin } = input.dataset;
+    if (synced)
+      await setSynced(
+        state.data.library.filter((s) => s.id === synced),
+        enabled,
+      );
+    else
+      await setPlugin(
+        state.data.plugins.find((p) => p.id === plugin),
+        enabled,
+      );
+  } else if (input.dataset.agent) {
+    if (state.busy) {
+      input.checked = !input.checked;
+      return;
+    }
+    const drawer = input.dataset.agent;
+    const enabled = input.checked;
+    const { id, name } = selectedSkill();
+    await change("Saving…", async () => {
+      await api("/api/agents", { id, drawer, enabled });
+      return `${name} is ${enabled ? "now on" : "off"} for ${labelOf(drawer)}`;
+    });
+  } else if (input.id === "home-agent") {
+    state.agent = input.value;
+    render();
+  } else if (input.id === "agent") {
+    setFilter(input.value);
+  } else if (input.id === "file") {
+    await openFile(input.value);
+  }
+});
+
+for (const type of ["pointerover", "focusin"])
+  $("#list").addEventListener(type, (event) => {
+    if (state.filter === "home")
+      highlightSource(event.target.closest?.("[data-source]")?.dataset.source);
+  });
+$("#list").addEventListener("pointerleave", () => highlightSource());
+
+$("#search").addEventListener("input", (event) => {
+  state.query = event.target.value;
+  state.checked.clear();
+  if (state.data) {
+    renderList();
+    renderSelection();
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  if (document.querySelector("dialog[open]") || event.ctrlKey || event.metaKey || event.altKey)
+    return;
+  const typing = event.target.matches("input[type=search], select");
+  if (event.key === "Escape") {
+    if (event.target.id === "search") event.target.blur();
+    else if (state.selected) closeDetail();
+    return;
+  }
+  if (typing) return;
+  if (event.key === "/") {
+    event.preventDefault();
+    if (state.filter === "home") setFilter("all");
+    $("#search").focus();
+    return;
+  }
+  const step = { j: 1, k: -1, ArrowDown: 1, ArrowUp: -1 }[event.key];
+  if (!step) return;
+  const rows = [...document.querySelectorAll(".open")];
+  const at = rows.indexOf(document.activeElement);
+  // Arrows keep scrolling the page unless a row already has focus.
+  if (at < 0 && event.key.startsWith("Arrow")) return;
+  event.preventDefault();
+  rows[Math.max(0, Math.min(rows.length - 1, at + step))]?.focus();
+});
+
+reload().catch((error) => {
+  $("#title").textContent = "Could not read your skills";
+  $("#summary").textContent = error.message;
+});

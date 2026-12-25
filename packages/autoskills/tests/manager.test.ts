@@ -9,7 +9,7 @@ import { projectReport } from "../manager.ts";
 import { recommend } from "../recommendations.ts";
 import { inspectBundle } from "../integrity.ts";
 import { lineChanges } from "../changes.ts";
-import { loadRegistry, securityCheckForSkillPath } from "../installer.ts";
+import { installSkill, loadRegistry, securityCheckForSkillPath } from "../installer.ts";
 
 describe("detector coverage", () => {
   const tmp = useTmpDir();
@@ -149,6 +149,17 @@ describe("manager lifecycle", () => {
     strictEqual(readFileSync(join(dir(), "SKILL.md"), "utf8"), before);
     strictEqual((await run(["remove", "astro", "-y"])).removed.length, 1);
     ok(!existsSync(dir()));
+  });
+  it("does not link agents the user turned off when updating", async () => {
+    legacy();
+    const { skillPath } = loadRegistry()!.skills.astro;
+    const link = join(tmp.path, ".claude/skills/astro");
+    const opts = { projectDir: tmp.path };
+    const updated = await installSkill(skillPath, ["claude-code"], { ...opts, keepAgents: true });
+    ok(updated.success, updated.stderr);
+    ok(!existsSync(link));
+    ok((await installSkill(skillPath, ["claude-code"], opts)).success);
+    ok(existsSync(link));
   });
   it("does not modify an extra file or allow a different owner", async () => {
     legacy();

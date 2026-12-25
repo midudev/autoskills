@@ -8,6 +8,8 @@ import {
   statSync,
   realpathSync,
   unlinkSync,
+  mkdirSync,
+  symlinkSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
@@ -15,6 +17,7 @@ import { readLock, saveLock, inspectBundle, checkDrawer } from "./integrity.ts";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { AGENT_FOLDER_MAP } from "./skills-map.ts";
+import { claudePlugins, hiddenSyncedSkills } from "./claude-settings.ts";
 
 export type SkillScope = "project" | "system";
 export type SkillKind = "folder" | "file" | "symlink";
@@ -39,6 +42,50 @@ export interface InstalledSkill {
 
 export interface SkillDetail extends InstalledSkill {
   body: string;
+}
+
+/** One place where an agent can find a skill. */
+export interface Placement {
+  id: string;
+  drawer: string;
+  path: string;
+  kind: SkillKind;
+  broken: boolean;
+}
+
+/** Who made a skill and where it came from, as far as local files tell. */
+export interface SkillOrigin {
+  creator: string | null;
+  repo: string | null;
+  version: string | null;
+  license: string | null;
+  installedAt: string | null;
+  updatedAt: string | null;
+}
+
+/** A skill as people think of it, however many folders and links it is made of. */
+export interface LibrarySkill {
+  id: string;
+  name: string;
+  folder: string;
+  description: string;
+  scope: SkillScope;
+  plugin: string | null;
+  /** Claude Code plugin id, when the skill belongs to one. */
+  pluginId: string | null;
+  /** False when Claude Code settings turn off its plugin or the claude.ai skill. */
+  enabled: boolean;
+  tokens: { description: number; instructions: number };
+  broken: boolean;
+  origin: SkillOrigin;
+  placements: Placement[];
+}
+
+export interface AgentTarget {
+  drawer: string;
+  label: string;
+  readsShared: boolean;
+  scopes: SkillScope[];
 }
 
 export interface InventoryOptions {
@@ -89,6 +136,7 @@ const SKIP_HOME_DOTDIRS = new Set([
   ".vscode",
 ]);
 
+const SYNCED_DRAWER = ".claude/skills/synced";
 const PLUGIN_WALK_ROOTS = [".cursor/plugins", ".cursor/extensions", ".claude/plugins"];
 
 const DRAWER_AGENTS: Record<string, string> = {
@@ -136,7 +184,9 @@ export function parseFrontmatter(content: string): {
   function commit(): void {
     if (!currentKey) return;
     const value = currentValue.join(folding ? " " : "\n").trim();
-    frontmatter[currentKey] = value;
+    frontmatter[currentKey] = value
+      .replace(/^'(.*)'$/s, (_, text) => text.replaceAll("''", "'"))
+      .replace(/^"(.*)"$/s, (_, text) => text.replace(/\\(["\\])/g, "$1"));
     currentKey = null;
     currentValue = [];
     folding = false;
@@ -369,6 +419,8 @@ function scanSkillsDir(
   }
 }
 
+const CLAUDE_PLUGIN_VERSION = /^\.claude\/plugins\/cache\/[^/]+\/[^/]+\/[^/]+$/;
+
 function walkPluginTree(
   absRoot: string,
   relBase: string,
@@ -377,6 +429,7 @@ function walkPluginTree(
   into: InstalledSkill[],
   seen: Set<string>,
   depth: number,
+  active: Set<string> | null,
 ): void {
   if (depth > MAX_PLUGIN_DEPTH) return;
 
@@ -386,6 +439,10 @@ function walkPluginTree(
 
     const abs = join(absRoot, entry.name);
     const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
+
+    // Marketplaces are catalogs of plugins you could install, not plugins you have.
+    if (rel === ".claude/plugins/marketplaces") continue;
+    if (active && CLAUDE_PLUGIN_VERSION.test(rel) && !active.has(resolve(abs))) continue;
 
     if (entry.name === "skills") {
       const drawer = relBase || rel;
@@ -400,7 +457,7 @@ function walkPluginTree(
       continue;
     }
 
-    walkPluginTree(abs, rel, scope, managedNames, into, seen, depth + 1);
+    walkPluginTree(abs, rel, scope, managedNames, into, seen, depth + 1, active);
   }
 }
 
@@ -428,6 +485,7 @@ function scanRoot(
   managedNames: Set<string>,
   into: InstalledSkill[],
   seen: Set<string>,
+  projectDir: string,
 ): void {
   const scannedSkillsDirs = new Set<string>();
 
@@ -437,10 +495,18 @@ function scanRoot(
     scanSkillsDir(skillsDir, scope, drawer, managedNames, into, seen);
   }
 
+  // Claude keeps the skills of the signed-in claude.ai account one level deeper.
+  for (const account of safeReaddir(join(root, SYNCED_DRAWER))) {
+    const drawer = `${SYNCED_DRAWER}/${account.name}`;
+    scanSkillsDir(join(root, drawer), scope, drawer, managedNames, into, seen);
+  }
+
+  const plugins = claudePlugins(root, projectDir);
+  const active = plugins && new Set(plugins.map((p) => p.path));
   for (const rel of PLUGIN_WALK_ROOTS) {
     const abs = join(root, rel);
     if (!existsSync(abs)) continue;
-    walkPluginTree(abs, rel, scope, managedNames, into, seen, 0);
+    walkPluginTree(abs, rel, scope, managedNames, into, seen, 0, active);
   }
 
   for (const entry of safeReaddir(root)) {
@@ -461,9 +527,9 @@ export function scanInstalledSkills(opts: InventoryOptions): Inventory {
   const skills: InstalledSkill[] = [];
   const seen = new Set<string>();
 
-  scanRoot(projectDir, "project", managedNames, skills, seen);
+  scanRoot(projectDir, "project", managedNames, skills, seen, projectDir);
   if (resolve(homeDir) !== projectDir) {
-    scanRoot(homeDir, "system", managedNames, skills, seen);
+    scanRoot(homeDir, "system", managedNames, skills, seen, projectDir);
   }
 
   skills.sort((a, b) => {
@@ -494,6 +560,250 @@ export function scanInstalledSkills(opts: InventoryOptions): Inventory {
     skills,
     drawers: [...drawerMap.values()],
   };
+}
+
+const AGENT_LABELS: Record<string, string> = {
+  ".agents": "Shared",
+  ".claude": "Claude Code",
+  ".codex": "Codex",
+  ".cursor": "Cursor",
+  ".gemini": "Gemini CLI",
+  ".github": "Copilot",
+  ".opencode": "OpenCode",
+  ".windsurf": "Windsurf",
+  ".kiro": "Kiro",
+  ".kilocode": "Kilo Code",
+  ".codebuddy": "CodeBuddy",
+  ".roo": "Roo Code",
+};
+
+// These agents load .agents/skills themselves, so they need no link of their own.
+const READS_SHARED = new Set([".codex", ".cursor", ".gemini", ".github", ".opencode"]);
+
+// Their global skills live outside ~/<drawer>/skills, so a link there would do nothing.
+const PROJECT_ONLY = new Set([".github", ".opencode", ".windsurf", ".agent"]);
+
+export function agentLabel(drawer: string): string {
+  const name = drawer.replace(/^\./, "");
+  return AGENT_LABELS[drawer] || name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+/** What installs and updates the skills of a drawer, when it is not the user. */
+export function pluginName(drawer: string): string | null {
+  if (drawer.startsWith(SYNCED_DRAWER)) return "claude.ai";
+  const parts = drawer.split("/");
+  const root = parts.findIndex((part) => part === "plugins" || part === "extensions");
+  if (root < 1) return null;
+  const rest = parts.slice(root + 1);
+  // cache/<marketplace>/<plugin>/<version> and synced/<account>/<plugin>~<revision>
+  const name = ["cache", "synced"].includes(rest[0]) ? rest[2] || rest.at(-1) : rest[0];
+  return (name || "plugin").replace(/~[^~]*$/, "");
+}
+
+function placementRank(skill: InstalledSkill): number {
+  if (skill.broken) return 3;
+  if (skill.kind === "symlink") return 2;
+  return skill.drawer === ".agents" ? 0 : 1;
+}
+
+type LockEntry = Partial<Record<"source" | "installedAt" | "updatedAt", unknown>>;
+
+function readJsonFile(path: string): any {
+  try {
+    return JSON.parse(readFileSync(path, "utf-8"));
+  } catch {
+    return null;
+  }
+}
+
+function originOf(skill: InstalledSkill, locks: Record<SkillScope, any>, root: string) {
+  const { frontmatter, drawer } = skill;
+  const metadata = Object.fromEntries(
+    [...(frontmatter.metadata || "").matchAll(/^([\w-]+):\s*(.+)$/gm)].map(([, key, value]) => [
+      key,
+      value.trim().replace(/^(["'])(.*)\1$/, "$2"),
+    ]),
+  );
+  const isPlugin = !!pluginName(drawer);
+  const manifest = isPlugin
+    ? readJsonFile(join(root, drawer, `${drawer.split("/")[0]}-plugin`, "plugin.json"))
+    : null;
+  // Both lockfiles only describe skills stored in .agents/skills.
+  const entries = drawer === ".agents" ? locks[skill.scope]?.skills : null;
+  const name = basename(skill.path);
+  const entry: LockEntry = (entries && Object.hasOwn(entries, name) && entries[name]) || {};
+  const text = (value: unknown) => (typeof value === "string" && value.trim() ? value : null);
+
+  const source = text(entry.source);
+  const repo = source && /^[\w.-]+\/[\w.-]+$/.test(source) ? source : null;
+  const author =
+    text(frontmatter.author) ||
+    text(metadata.author) ||
+    text(manifest?.author?.name) ||
+    text(manifest?.author);
+  return {
+    creator: repo?.split("/")[0] || author?.replace(/^https:\/\/github\.com\//, "") || null,
+    repo,
+    version: text(frontmatter.version) || text(metadata.version) || text(manifest?.version) || null,
+    license: text(frontmatter.license) || text(manifest?.license),
+    installedAt: text(entry.installedAt),
+    updatedAt: text(entry.updatedAt),
+  };
+}
+
+export function buildLibrary(skills: InstalledSkill[], opts: InventoryOptions): LibrarySkill[] {
+  const home = resolveHomeDir(opts.homeDir);
+  const project = resolve(opts.projectDir);
+  const locks = {
+    project: readJsonFile(join(project, "skills-lock.json")),
+    // Written by the skills CLI (skills.sh) for global installs.
+    system: readJsonFile(join(home, ".agents", ".skill-lock.json")),
+  };
+  const groups = new Map<string, InstalledSkill[]>();
+  for (const skill of skills) {
+    const plugin = pluginName(skill.drawer);
+    const key = JSON.stringify([skill.scope, plugin && skill.drawer, basename(skill.path)]);
+    const group = groups.get(key);
+    if (group) group.push(skill);
+    else groups.set(key, [skill]);
+  }
+  const plugins = claudePlugins(home, project) ?? [];
+  const isHidden = hiddenSyncedSkills(home, project);
+  return [...groups.values()]
+    .map((group) => {
+      const placements = group.toSorted((a, b) => placementRank(a) - placementRank(b));
+      const [source] = placements;
+      const plugin = pluginName(source.drawer);
+      const owner = plugin && plugins.find((p) => isInside(p.path, source.path));
+      return {
+        id: source.id,
+        name: source.name,
+        folder: basename(source.path),
+        description: source.description,
+        scope: source.scope,
+        plugin,
+        pluginId: owner ? owner.id : null,
+        enabled: owner ? owner.enabled : plugin !== "claude.ai" || !isHidden(source.name),
+        tokens: source.tokens,
+        broken: source.broken,
+        origin: originOf(source, locks, source.scope === "project" ? project : home),
+        placements: placements.map(({ id, drawer, path, kind, broken }) => ({
+          id,
+          drawer,
+          path,
+          kind,
+          broken,
+        })),
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Agents present on this machine or in this project, with the scopes a skill can be linked in. */
+export function agentTargets(skills: InstalledSkill[], opts: InventoryOptions): AgentTarget[] {
+  const home = resolveHomeDir(opts.homeDir);
+  const seen = new Set(
+    skills.filter((s) => !pluginName(s.drawer)).map((s) => `${s.scope}:${s.drawer}`),
+  );
+  const drawers = new Set([
+    ".agents",
+    ...knownDrawers().filter((d) => !PROJECT_ONLY.has(d) && existsSync(join(home, d))),
+    ...[...seen].map((key) => key.slice(key.indexOf(":") + 1)),
+  ]);
+  return [...drawers]
+    .map((drawer) => ({
+      drawer,
+      label: agentLabel(drawer),
+      readsShared: READS_SHARED.has(drawer),
+      scopes: (["project", "system"] as const).filter(
+        (scope) =>
+          scope === "project" || !PROJECT_ONLY.has(drawer) || seen.has(`${scope}:${drawer}`),
+      ),
+    }))
+    .sort(
+      (a, b) =>
+        Number(b.drawer === ".agents") - Number(a.drawer === ".agents") ||
+        a.label.localeCompare(b.label),
+    );
+}
+
+function findLibrarySkill(
+  id: string,
+  skills: InstalledSkill[],
+  opts: InventoryOptions,
+): LibrarySkill {
+  const skill = buildLibrary(skills, opts).find((s) => s.id === id);
+  if (!skill) throw new Error("Skill not found. Reload and try again");
+  return skill;
+}
+
+/** Give one agent access to a skill with a link, or take that link away. Never touches files. */
+export function setSkillAgent(
+  id: string,
+  drawer: string,
+  enabled: boolean,
+  opts: InventoryOptions,
+): void {
+  const { skills } = scanInstalledSkills(opts);
+  const skill = findLibrarySkill(id, skills, opts);
+  if (skill.plugin) throw new Error(`Managed by ${skill.plugin}`);
+  const target = agentTargets(skills, opts).find((a) => a.drawer === drawer);
+  if (!target?.scopes.includes(skill.scope)) throw new Error("Unknown agent: " + drawer);
+
+  const root = skill.scope === "project" ? resolve(opts.projectDir) : resolveHomeDir(opts.homeDir);
+  const path = join(root, drawer, "skills", skill.folder);
+  checkDrawer(root, drawer);
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+
+  if (!enabled) {
+    if (!stat) return;
+    if (!stat.isSymbolicLink())
+      throw new Error(`${target.label} has its own files, not a link. Uninstall that copy instead`);
+    unlinkSync(path);
+    return;
+  }
+  if (skill.broken) throw new Error("The original files are missing");
+  if (stat) {
+    if (!stat.isSymbolicLink() || existsSync(path)) return;
+    unlinkSync(path);
+  }
+  const source = skill.placements[0].path;
+  mkdirSync(dirname(path), { recursive: true });
+  const isFile = statSync(source).isFile();
+  // Directory junctions work on Windows without extra permissions, but need absolute targets.
+  if (process.platform === "win32" && !isFile) symlinkSync(realpathSync(source), path, "junction");
+  else
+    symlinkSync(
+      relative(realpathSync(dirname(path)), realpathSync(source)),
+      path,
+      isFile ? "file" : "dir",
+    );
+}
+
+/** Remove skills completely: the original first, then whatever links or copies remain. */
+export function uninstallSkills(ids: string[], opts: InventoryOptions): RemoveResult {
+  const result: RemoveResult = { removed: [], errors: [] };
+  for (const id of ids) {
+    try {
+      const skill = findLibrarySkill(id, scanInstalledSkills(opts).skills, opts);
+      if (skill.plugin) throw new Error(`Managed by ${skill.plugin}`);
+      const [source, ...others] = skill.placements;
+      const first = removeInstalledSkills([source.id], opts);
+      const left = others.filter((p) => lstatSync(p.path, { throwIfNoEntry: false }));
+      const rest = first.errors.length
+        ? { errors: [] }
+        : removeInstalledSkills(
+            left.map((p) => p.id),
+            opts,
+          );
+      const [failure] = [...first.errors, ...rest.errors];
+      if (failure) throw new Error(failure.error);
+      result.removed.push(id);
+    } catch (error) {
+      result.errors.push({ id, error: (error as Error).message });
+    }
+  }
+  return result;
 }
 
 export function findInstalledSkill(id: string, opts: InventoryOptions): InstalledSkill | null {

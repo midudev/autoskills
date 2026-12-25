@@ -166,6 +166,8 @@ export interface InstallSecurityCheck {
 }
 
 interface InstallOptions {
+  /** Leave the agents of an installed skill as they are instead of linking `agents` again. */
+  keepAgents?: boolean;
   frozen?: boolean;
   restore?: boolean;
   quiet?: boolean;
@@ -518,7 +520,7 @@ export async function installSkill(
       throw new Error("Skill changed during installation");
     const links: string[] = [];
     for (const [folder, agent] of Object.entries(AGENT_FOLDER_MAP)) {
-      const requested = agents.includes(agent);
+      const requested = agents.includes(agent) && !(opts.keepAgents && old && current);
       const path = join(projectDir, folder, "skills", skillName);
       if (!requested && !old) continue;
       if (!requested && !lstatSync(path, { throwIfNoEntry: false })) continue;

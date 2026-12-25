@@ -64,21 +64,22 @@ export function projectReport(
     } catch (err) {
       problem = (err as Error).message;
     }
-    const status = problem
-      ? "modified"
-      : record && (!managed || record.source !== entry.source)
-        ? "external"
-        : !managed
-          ? bundle || copies.some((s) => !s.broken)
-            ? "external"
-            : "available"
-          : !bundle
-            ? "missing"
-            : bundle.hash !== record.computedHash
-              ? "modified"
-              : record.computedHash !== entry.bundleHash
-                ? "update"
-                : "current";
+    const status =
+      problem && managed
+        ? "modified"
+        : record && (!managed || record.source !== entry.source)
+          ? "external"
+          : !managed
+            ? bundle || copies.some((s) => !s.broken)
+              ? "external"
+              : "available"
+            : !bundle
+              ? "missing"
+              : bundle.hash !== record.computedHash
+                ? "modified"
+                : record.computedHash !== entry.bundleHash
+                  ? "update"
+                  : "current";
     const changedFiles =
       bundle && status !== "current"
         ? [...new Set([...Object.keys(bundle.files), ...entry.files])]
@@ -104,7 +105,7 @@ export function projectReport(
       commit: entry.commitSha,
       status,
       managed,
-      problem,
+      problem: managed ? problem : "",
       installed: !!bundle,
       lockedHash: record?.computedHash,
       registryHash: entry.bundleHash,

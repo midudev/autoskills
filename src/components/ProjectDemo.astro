@@ -1,6 +1,6 @@
 ---
 import { getIcon } from "../icons";
-import { projectMapSvg } from "../../packages/autoskills/studio/map.js";
+import { projectMapSvg } from "../project-map.js";
 import { sampleProject, ranking, installed, workspaces } from "../sample-project.js";
 const tokens = (n: number) => `~${n.toLocaleString("en-US")} tokens`;
 const fullSize = installed.reduce((sum, entry) => sum + entry.instructions, 0);
@@ -28,7 +28,7 @@ const panels = [
 ];
 const svg = projectMapSvg(sampleProject);
 ---
-<figure class="demo" aria-label="Interactive example from the local dashboard">
+<figure class="demo" aria-label="Interactive example of a project analysis">
   <figcaption>
     <span><span class="led"></span> ~/storefront</span>
     <span>Sample project</span>
