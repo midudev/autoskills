@@ -4,23 +4,53 @@ on:
   push:
     branches: [main]
     paths:
-      - "packages/autoskills/**"
+      [
+        "packages/autoskills/**",
+        "package.json",
+        "bun.lock",
+        "bunfig.toml",
+        "tsconfig.json",
+        "scripts/**",
+        ".github/workflows/ci.yml",
+        ".github/workflows/compat.yml",
+      ]
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      [
+        "packages/autoskills/**",
+        "package.json",
+        "bun.lock",
+        "bunfig.toml",
+        "tsconfig.json",
+        "scripts/**",
+        ".github/workflows/ci.yml",
+        ".github/workflows/compat.yml",
+      ]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  lint:
-    name: Lint & Format
+  verify:
+    name: Lint, format, build and test
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -31,18 +61,7 @@ jobs:
       - name: Check formatting
         run: bun run fmt:check
 
-  test:
-    name: Tests
-    needs: lint
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - uses: oven-sh/setup-bun@v2
-
-      - name: Install dependencies
+      - name: Install CLI dependencies
         run: bun install --frozen-lockfile
         working-directory: packages/autoskills
 
@@ -55,5 +74,5 @@ jobs:
         working-directory: packages/autoskills
 
   compat:
-    needs: test
+    needs: verify
     uses: ./.github/workflows/compat.yml
