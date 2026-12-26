@@ -227,6 +227,27 @@ describe("manager lifecycle", () => {
     ok(!existsSync(path));
     strictEqual((await run([...args, "--allow-warnings"])).installed, 1);
   });
+  it("accepts version 2 lockfiles written by the skills CLI", async () => {
+    writeFile(tmp.path, ".agents/skills/astro/SKILL.md", "---\nname: astro\n---\nv2\n");
+    writeJson(tmp.path, "skills-lock.json", {
+      version: 2,
+      skills: {
+        astro: {
+          commit: "deadbeef",
+          computedHash: "a".repeat(64),
+          skillPath: "skills/astro/SKILL.md",
+          source: "astrolicious/agent-skills",
+          sourceType: "github",
+        },
+      },
+    });
+    const report = await run(["check"]);
+    strictEqual(
+      report.skills.find((s: { name: string }) => s.name === "astro")?.status,
+      "external",
+    );
+    ok(report.ok);
+  });
   it("preserves unrelated lock entries and ignores external skills for updates", async () => {
     writeJson(tmp.path, "skills-lock.json", {
       version: 1,

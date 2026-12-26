@@ -702,4 +702,32 @@ describe("installSkill", () => {
     deepEqual(Object.keys(lock.skills), ["alpha", "zebra"]);
     equal(lock.skills.zebra.source, "x/y");
   });
+
+  it("preserves version 2 when adding a managed skill", async () => {
+    const regDir = join(tmp.path, "registry-v2");
+    const projectDir = join(tmp.path, "project-v2");
+    mkdirSync(projectDir, { recursive: true });
+    writeFileSync(
+      join(projectDir, "skills-lock.json"),
+      JSON.stringify({
+        version: 2,
+        skills: { zebra: { source: "x/y", sourceType: "github", computedHash: "" } },
+      }),
+    );
+    buildRegistry(regDir, [{ name: "alpha", source: "owner/repo", files: { "SKILL.md": "# a" } }]);
+    _setRegistryDir(regDir);
+
+    const result = await installSkill("owner/repo/alpha", [], {
+      projectDir,
+      registryDir: regDir,
+      registryBaseUrl: "https://example.test/skills-registry",
+      fetchImpl: fetchFromRegistry(regDir),
+    });
+    ok(result.success);
+
+    const lock = JSON.parse(readFileSync(join(projectDir, "skills-lock.json"), "utf-8"));
+    equal(lock.version, 2);
+    equal(lock.skills.alpha.sourceType, "autoskills-registry");
+    equal(lock.skills.zebra.computedHash, "");
+  });
 });

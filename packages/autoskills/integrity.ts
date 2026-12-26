@@ -19,8 +19,9 @@ export function readLock(dir: string): Lock | null {
   if (!stat) return null;
   if (!stat.isFile()) throw new Error("Expected a regular skills-lock.json");
   const lock = JSON.parse(readFileSync(path, "utf8"));
+  // v2 is the format written by the open skills CLI; the lock shape is otherwise the same.
   if (
-    lock?.version !== 1 ||
+    (lock?.version !== 1 && lock?.version !== 2) ||
     !lock.skills ||
     typeof lock.skills !== "object" ||
     Array.isArray(lock.skills) ||
