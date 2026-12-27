@@ -405,6 +405,41 @@ describe("detectTechnologies", () => {
     ok(!combos.some((c) => c.id === "react-hook-form-zod"));
   });
 
+  it("uses the first readable Gradle settings file for includes and checks both for plugins", () => {
+    writeFile(tmp.path, "settings.gradle.kts", 'include(":libs:shared")');
+    writeFile(tmp.path, "settings.gradle", "include ':apps:legacy'\nid 'com.android.application'");
+    writeFile(tmp.path, "libs/shared/build.gradle.kts", 'kotlin("multiplatform")');
+    writeFile(tmp.path, "apps/legacy/build.gradle", "id 'java'");
+    const ids = () => detectTechnologies(tmp.path).detected.map((tech) => tech.id);
+    deepStrictEqual(ids(), ["kotlin-multiplatform", "android"]);
+    writeFile(tmp.path, "settings.gradle.kts", "");
+    deepStrictEqual(ids(), ["android"]);
+  });
+
+  it("returns matches from shared manifests in registry order across scans", () => {
+    writeFile(tmp.path, "requirements.txt", "Django\nFastAPI");
+    writeFile(tmp.path, "pyproject.toml", 'dependencies = ["flask", "Django"]');
+    writeFile(
+      tmp.path,
+      "api/Service.csproj",
+      '<Project Sdk="Microsoft.NET.Sdk.Web"><UseWindowsForms>true</UseWindowsForms></Project>',
+    );
+    const ids = () => detectTechnologies(tmp.path).detected.map((tech) => tech.id);
+    deepStrictEqual(ids(), [
+      "dotnet",
+      "csharp",
+      "winforms",
+      "aspnetcore",
+      "python",
+      "fastapi",
+      "django",
+      "flask",
+    ]);
+    writeFile(tmp.path, "requirements.txt", "");
+    writeFile(tmp.path, "api/Service.csproj", "<Project/>");
+    deepStrictEqual(ids(), ["dotnet", "csharp", "python", "django", "flask"]);
+  });
+
   it("detects Kotlin Multiplatform from root build.gradle.kts", () => {
     writePackageJson(tmp.path);
     writeFile(tmp.path, "build.gradle.kts", 'plugins { kotlin("multiplatform") version "2.0.0" }');

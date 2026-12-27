@@ -3,7 +3,7 @@ import { join, resolve, isAbsolute } from "node:path";
 import { realChild, readRegularFile } from "./files.ts";
 import { homedir } from "node:os";
 
-import type { Technology, ComboSkill } from "./skills-map.ts";
+import type { Technology, ComboSkill, ConfigFileContentBlock } from "./skills-map.ts";
 
 export {
   SKILLS_MAP,
@@ -50,6 +50,7 @@ const SCAN_SKIP_DIRS = new Set([
   ".vs",
 ]);
 
+// The settings lookup uses the first readable settings file in this order.
 const GRADLE_SCAN_ROOT_FILES = [
   "build.gradle.kts",
   "build.gradle",
@@ -334,6 +335,41 @@ export function getAllPackageNames(pkg: Record<string, unknown> | null): string[
   ];
 }
 
+// Group checks by file once. A scan can then discard each manifest as soon
+// as all its rules have run, even in a solution with thousands of projects.
+type ContentRule = { tech: Technology; block: ConfigFileContentBlock };
+const namedRules = new Map<string, ContentRule[]>();
+const gradleRules: ContentRule[] = [];
+const dotNetRules: ContentRule[] = [];
+for (const tech of SKILLS_MAP) {
+  const blocks = tech.detect.configFileContent;
+  if (!blocks) continue;
+  for (const block of Array.isArray(blocks) ? blocks : [blocks]) {
+    const rule = { tech, block };
+    if (block.scanGradleLayout) gradleRules.push(rule);
+    else if (block.scanDotNetLayout) dotNetRules.push(rule);
+    else {
+      for (const file of block.files ?? []) {
+        const rules = namedRules.get(file) ?? [];
+        rules.push(rule);
+        namedRules.set(file, rules);
+      }
+    }
+  }
+}
+
+function activeMSBuild(content: string) {
+  return (
+    content
+      .replace(/<!--[\s\S]*?-->/g, "")
+      // Ignore literal false conditions without evaluating MSBuild expressions.
+      .replace(
+        /<(PropertyGroup|ItemGroup|UseWindowsForms|Reference)(?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s+Condition\s*=\s*(?:"\s*false\s*"|'\s*false\s*')(?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s*(?:\/>|>[\s\S]*?<\/\1\s*>)/gi,
+        "",
+      )
+  );
+}
+
 function detectTechnologiesInDir(
   dir: string,
   pkg: Record<string, unknown> | null,
@@ -342,30 +378,16 @@ function detectTechnologiesInDir(
   const allDepsArray = getAllPackageNames(pkg);
   const allDepsSet = new Set(allDepsArray);
   let gemNames: string[] | undefined;
-  const detected: Technology[] = [];
-  const fileContentCache = new Map<string, string | null>();
+  const matched = new Set<Technology>();
 
   function possible(file: string) {
-    return !names || names.has(file.split(/[\\/]/, 1)[0].toLowerCase());
+    if (!names) return true;
+    const slash = file.search(/[\\/]/);
+    return names.has((slash < 0 ? file : file.slice(0, slash)).toLowerCase());
   }
 
   function hasConfig(file: string) {
     return possible(file) && existsSync(join(dir, file));
-  }
-
-  function cachedRead(file: string): string | null {
-    if (!possible(file)) return null;
-    if (!fileContentCache.has(file)) fileContentCache.set(file, manifest(dir, file));
-    return fileContentCache.get(file)!;
-  }
-
-  const settings = cachedRead("settings.gradle.kts") ?? cachedRead("settings.gradle");
-  if (settings) {
-    for (const module of parseSettingsGradleModules(settings)) {
-      if (isAbsolute(module) || module.split(/[\\/]/).includes("..")) continue;
-      gradle.add(join(module, "build.gradle.kts"));
-      gradle.add(join(module, "build.gradle"));
-    }
   }
 
   for (const tech of SKILLS_MAP) {
@@ -394,46 +416,54 @@ function detectTechnologiesInDir(
       found = tech.detect.gems.some((g) => gemNames!.includes(g));
     }
 
-    if (!found && tech.detect.configFileContent) {
-      const configs = Array.isArray(tech.detect.configFileContent)
-        ? tech.detect.configFileContent
-        : [tech.detect.configFileContent];
-      for (const cfg of configs) {
-        const paths = cfg.scanGradleLayout
-          ? gradle
-          : cfg.scanDotNetLayout
-            ? dotNet
-            : (cfg.files ?? []);
-        const { patterns } = cfg;
-        for (const filePath of paths) {
-          const content = cachedRead(filePath);
-          if (content === null) continue;
-          const searchable =
-            cfg.scanDotNetLayout && patterns.some((p) => typeof p !== "string")
-              ? content
-                  .replace(/<!--[\s\S]*?-->/g, "")
-                  // Ignore literal false conditions without evaluating MSBuild expressions.
-                  .replace(
-                    /<(PropertyGroup|ItemGroup|UseWindowsForms|Reference)(?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s+Condition\s*=\s*(?:"\s*false\s*"|'\s*false\s*')(?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s*(?:\/>|>[\s\S]*?<\/\1\s*>)/gi,
-                    "",
-                  )
-              : content;
-          if (
-            patterns.some((p) => (typeof p === "string" ? content.includes(p) : p.test(searchable)))
-          ) {
-            found = true;
-            break;
-          }
-        }
-        if (found) break;
-      }
-    }
-
-    if (found) {
-      detected.push(tech);
-    }
+    if (found) matched.add(tech);
   }
 
+  function checkContent(file: string, rules: ContentRule[]) {
+    const content = manifest(dir, file);
+    if (content === null) return null;
+    let xml: string | undefined;
+    for (const { tech, block } of rules) {
+      if (matched.has(tech)) continue;
+      if (
+        block.patterns.some((pattern) => {
+          if (typeof pattern === "string") return content.includes(pattern);
+          if (!block.scanDotNetLayout) return pattern.test(content);
+          xml ??= activeMSBuild(content);
+          return pattern.test(xml);
+        })
+      )
+        matched.add(tech);
+    }
+    return content;
+  }
+
+  const pending = ({ tech }: ContentRule) => !matched.has(tech);
+  for (const [file, rules] of namedRules) {
+    if (possible(file) && rules.some(pending)) checkContent(file, rules);
+  }
+  for (const file of dotNet) {
+    if (!possible(file)) continue;
+    if (!dotNetRules.some(pending)) break;
+    checkContent(file, dotNetRules);
+  }
+  let hasKotlinSettings = false;
+  for (const file of gradle) {
+    if (!possible(file)) continue;
+    if (!gradleRules.some(pending)) break;
+    const content = checkContent(file, gradleRules);
+    if (content === null) continue;
+    // Kotlin settings precede Groovy settings. Append declared modules to
+    // this same ordered set, so a discovered build file is read only once.
+    if (file === "settings.gradle.kts") hasKotlinSettings = true;
+    else if (file !== "settings.gradle" || hasKotlinSettings) continue;
+    for (const module of parseSettingsGradleModules(content)) {
+      if (isAbsolute(module) || module.split(/[\\/]/).includes("..")) continue;
+      gradle.add(join(module, "build.gradle.kts"));
+      gradle.add(join(module, "build.gradle"));
+    }
+  }
+  const detected = SKILLS_MAP.filter((tech) => matched.has(tech));
   const isFrontendByPackages = allDepsArray.some((p) => FRONTEND_PACKAGES.has(p));
   const isFrontendByFiles = !isFrontendByPackages && frontend;
 
