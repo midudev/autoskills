@@ -1,39 +1,33 @@
 // Orthographic projection. Each cell has the same footprint and its own elevation.
-const point = (x, y, z) => [310 + (x - y) * 42, 127 + (x + y) * 21 - z];
+const point = (x, y, z) =>
+  [310 + (x - y) * 42, 127 + (x + y) * 21 - z].map(
+    (coordinate) => Math.round(coordinate * 1000) / 1000,
+  );
 function block(x, y, z, w, d, h, color) {
-  const face = (points, opacity) =>
-    `<polygon points="${points.map((p) => point(...p).join(",")).join(" ")}" fill="color-mix(in srgb,${color} ${opacity * 100}%,#0a161c)" stroke="color-mix(in srgb,${color} 68%,#132027)" stroke-width="0.8" stroke-linejoin="round"/>`;
+  const face = (points) =>
+    `<polygon points="${points.map((p) => point(...p).join(",")).join(" ")}" color="${color}" />`;
   const X = x + w,
     Y = y + d,
     Z = z + h;
   return (
-    face(
-      [
-        [X, y, z],
-        [X, Y, z],
-        [X, Y, Z],
-        [X, y, Z],
-      ],
-      0.32,
-    ) +
-    face(
-      [
-        [x, Y, z],
-        [X, Y, z],
-        [X, Y, Z],
-        [x, Y, Z],
-      ],
-      0.56,
-    ) +
-    face(
-      [
-        [x, y, Z],
-        [X, y, Z],
-        [X, Y, Z],
-        [x, Y, Z],
-      ],
-      0.95,
-    )
+    face([
+      [X, y, z],
+      [X, Y, z],
+      [X, Y, Z],
+      [X, y, Z],
+    ]) +
+    face([
+      [x, Y, z],
+      [X, Y, z],
+      [X, Y, Z],
+      [x, Y, Z],
+    ]) +
+    face([
+      [x, y, Z],
+      [X, y, Z],
+      [X, Y, Z],
+      [x, Y, Z],
+    ])
   );
 }
 const stations = [
@@ -49,7 +43,7 @@ export function projectMapSvg(snapshot) {
     [-1, 1]
       .map(
         (s) =>
-          `<path d="M${310 + s * (i - 6) * 42} ${1 + Math.abs(i - 6) * 21}l${s * (6 - Math.abs(i - 6)) * 42} ${(6 - Math.abs(i - 6)) * 21}" />`,
+          `M${310 + s * (i - 6) * 42} ${1 + Math.abs(i - 6) * 21}l${s * (6 - Math.abs(i - 6)) * 42} ${(6 - Math.abs(i - 6)) * 21}`,
       )
       .join(""),
   ).join("");
@@ -95,11 +89,11 @@ export function projectMapSvg(snapshot) {
         [138, 184],
         [310, 269],
       ][index];
-      return `<g class="station" data-step="${id}" tabindex="0" role="button" aria-label="${label} · ${levels[index]}" aria-pressed="false" style="--accent:${color}"><g class="tower">${shape}</g><text text-anchor="middle" x="${tx}" y="${ty}" fill="${color}">${label} · ${levels[index]}</text></g>`;
+      return `<g class="station" data-step="${id}" tabindex="0" role="button" aria-label="${label} · ${levels[index]}" aria-pressed="false" color="${color}"><g class="tower">${shape}</g><text text-anchor="middle" x="${tx}" y="${ty}" fill="currentColor">${label} · ${levels[index]}</text></g>`;
     })
     .join("");
   return `<svg viewBox="0 -50 620 335" aria-label="Project analysis stages" role="group">
-    <g stroke="#30474f" fill="none" transform="translate(0 0)">${grid}<g transform="rotate(180 310 127)">${grid}</g></g>
+    <g stroke="#30474f" fill="none"><path id="project-grid" d="${grid}"/><use href="#project-grid" transform="rotate(180 310 127)"/></g>
     <path d="M310 43 478 127 310 211 142 127Z" fill="none" stroke="#679994" stroke-width="2" stroke-dasharray="4 6"/>
     ${stationsSvg}</svg>`;
 }

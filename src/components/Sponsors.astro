@@ -27,6 +27,8 @@ try {
   if (token) {
     const res = await fetch('https://api.github.com/graphql', {
       method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(3000),
       headers: {
         Authorization: `bearer ${token}`,
         'Content-Type': 'application/json',
@@ -46,13 +48,14 @@ try {
         }`,
       }),
     });
+    if (!res.ok) throw new Error('Sponsor data unavailable');
     const data = await res.json();
     const live = (data?.data?.user?.sponsorshipsAsMaintainer?.nodes ?? [])
       .map((n: any) => ({
         login: n.sponsorEntity?.login,
         id: n.sponsorEntity?.databaseId,
       }))
-      .filter((s: Sponsor) => s.login && s.id);
+      .filter((s: Sponsor) => typeof s.login === 'string' && /^[a-z\d-]+$/i.test(s.login) && Number.isSafeInteger(s.id) && s.id > 0);
     if (live.length > 0) sponsors = live;
   }
 } catch {
@@ -66,14 +69,13 @@ try {
       </p>
 
       <div class="flex flex-wrap items-center -space-x-1.5">
-        {sponsors.map((s, i) => (
+        {sponsors.map((s) => (
           <a
             href={`https://github.com/${s.login}`}
             target="_blank"
             rel="noopener noreferrer"
             class="sponsor-avatar relative hover:z-10"
             title={s.login}
-            style={`--i: ${i}`}
           >
             <img
               src={`https://avatars.githubusercontent.com/u/${s.id}?s=64&v=4`}
@@ -83,6 +85,7 @@ try {
               class="size-8 rounded-full border-2 border-zinc-900 shadow-sm shadow-black/30"
               loading="lazy"
               decoding="async"
+              referrerpolicy="no-referrer"
             />
             <span aria-hidden="true" class="sponsor-tip">@{s.login}</span>
           </a>

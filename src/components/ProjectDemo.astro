@@ -65,25 +65,6 @@ const svg = projectMapSvg(sampleProject);
     ))}
   </div>
 </figure>
-<script>
-  const stations = document.querySelectorAll<SVGGElement>(".demo .station");
-  function select(station: SVGGElement) {
-    for (const other of stations) other.setAttribute("aria-pressed", String(other === station));
-    for (const panel of document.querySelectorAll<HTMLElement>(".demo [data-panel]")) {
-      panel.hidden = panel.dataset.panel !== station.dataset.step;
-    }
-  }
-  for (const station of stations) {
-    station.addEventListener("click", () => select(station));
-    station.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        select(station);
-      }
-    });
-  }
-  select(stations[0]);
-</script>
 <style>
   .demo {
     font-size: 12px;
@@ -141,8 +122,20 @@ const svg = projectMapSvg(sampleProject);
     outline: none;
   }
   .map :global(.tower) {
-    filter: drop-shadow(0 6px 12px color-mix(in srgb, var(--accent) 12%, transparent));
+    filter: drop-shadow(0 6px 12px color-mix(in srgb, currentColor 12%, transparent));
     transition: transform 0.23s ease, filter 0.23s ease;
+  }
+  .map :global(.tower polygon) {
+    stroke: color-mix(in srgb, currentColor 68%, #132027);
+    stroke-width: 0.8;
+    stroke-linejoin: round;
+    fill: color-mix(in srgb, currentColor 95%, #0a161c);
+  }
+  .map :global(.tower polygon:nth-child(3n + 1)) {
+    fill: color-mix(in srgb, currentColor 32%, #0a161c);
+  }
+  .map :global(.tower polygon:nth-child(3n + 2)) {
+    fill: color-mix(in srgb, currentColor 56%, #0a161c);
   }
   .map :global(.station text) {
     font-size: 16px;
@@ -150,7 +143,7 @@ const svg = projectMapSvg(sampleProject);
   }
   .map :global(.station:is(:hover, :focus-visible, [aria-pressed="true"]) .tower) {
     transform: translateY(-7px);
-    filter: drop-shadow(0 6px 12px color-mix(in srgb, var(--accent) 25%, transparent));
+    filter: drop-shadow(0 6px 12px color-mix(in srgb, currentColor 25%, transparent));
   }
   .map :global(.station:is(:focus-visible, [aria-pressed="true"]) text) {
     text-decoration: underline;

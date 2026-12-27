@@ -237,6 +237,14 @@ a:hover {
   margin-top: -12px;
   font-size: 13px;
 }
+/* The registry is below the demo. Reserve the collapsed list's height until
+   it is near the viewport, then remember the actual size after filtering. */
+#registry {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 1200px;
+  /* Keep focus rings visible outside the paint containment boundary. */
+  overflow-clip-margin: 8px;
+}
 .combos::before {
   content: " · ";
 }

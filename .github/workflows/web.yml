@@ -8,6 +8,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "src/**"
+      - "scripts/validate-site.mjs"
       - "packages/autoskills/package.json"
       - "packages/autoskills/skills-map.ts"
       - "packages/autoskills/skills-registry/**"
@@ -50,3 +51,6 @@ jobs:
 
       - name: Build site
         run: bun run build
+
+      - name: Verify headers and downloadable bundles
+        run: bun scripts/validate-site.mjs

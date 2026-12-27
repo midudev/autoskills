@@ -133,26 +133,6 @@ const setup =
     </div>
   ))}
 </section>
-<script>
-  const preview = document.querySelector<HTMLDetailsElement>("#preview");
-  if (preview) {
-    if (location.hash === "#preview") preview.open = true;
-    document.querySelector('a[href="#preview"]')?.addEventListener("click", () => {
-      preview.open = true;
-    });
-  }
-  const filters = document.querySelectorAll<HTMLButtonElement>("[data-group]");
-  function display(index: string) {
-    for (const button of filters)
-      button.setAttribute("aria-pressed", String(button.dataset.group === index));
-    for (const list of document.querySelectorAll<HTMLElement>("[data-commands]"))
-      list.hidden = list.dataset.commands !== index;
-  }
-  for (const button of filters)
-    button.addEventListener("click", () => display(button.dataset.group!));
-  display("0");
-  document.getElementById("commands")?.classList.add("interactive");
-</script>
 <style>
   .filters {
     display: none;

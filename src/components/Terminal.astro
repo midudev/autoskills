@@ -14,8 +14,6 @@ function skillStatus(name: string) {
   const skill = skills[name as keyof typeof skills];
   return skill?.review.status === "pending" ? "review pending" : "available";
 }
-let delay = 0;
-const line = () => ({ "--delay": `${delay++ * 85 + 650}ms` });
 ---
 <aside aria-label="Manager preview with a sample project">
   <div class="terminal">
@@ -44,16 +42,16 @@ const line = () => ({ "--delay": `${delay++ * 85 + 650}ms` });
       <div id="output" hidden>
         <div class="prompt">$ <code>autoskills --dry-run</code></div>
         <pre class="ascii-reveal" aria-hidden="true">{banner}</pre>
-        <p style={line()}>Manage AI skills for your project</p>
-        <h3 style={line()}>Detected workspaces</h3>
+        <p>Manage AI skills for your project</p>
+        <h3>Detected workspaces</h3>
         {workspaces.map(([path, stack]) => (
-          <p class="row workspace" style={line()}><span class="green">✔</span><span>{path}</span><span>{stack}</span></p>
+          <p class="row workspace"><span class="green">✔</span><span>{path}</span><span>{stack}</span></p>
         ))}
         {ranking.map(([tier, ...items]) => (
           <div>
-            <h3 style={line()}>{tier} <span>({items.length})</span></h3>
+            <h3>{tier} <span>({items.length})</span></h3>
             {items.map(name => (
-              <p class="row" style={line()}>
+              <p class="row">
                 <span class:list={{green: current.has(name)}}>{current.has(name) ? '✔' : '+'}</span>
                 <span class="skill">{name}</span>
                 <span>{skillStatus(name)}</span>
@@ -61,34 +59,12 @@ const line = () => ({ "--delay": `${delay++ * 85 + 650}ms` });
             ))}
           </div>
         ))}
-        <p class="green summary" style={line()}>✔ Dry run complete. Nothing was installed.</p>
-        <p class="next" style={line()}>$ <span aria-hidden="true">▋</span></p>
+        <p class="green summary">✔ Dry run complete. Nothing was installed.</p>
+        <p class="next">$ <span aria-hidden="true">▋</span></p>
       </div>
     </div>
   </div>
 </aside>
-<script>
-  const output = document.getElementById("output")!;
-  const replay = document.getElementById("replay")!;
-  const buttons = document.querySelectorAll<HTMLButtonElement>(".views button");
-  for (const button of buttons) {
-    button.addEventListener("click", () => {
-      for (const other of buttons) {
-        other.setAttribute("aria-pressed", String(button === other));
-        document.getElementById(other.getAttribute("aria-controls")!)!.hidden = button !== other;
-      }
-      replay.hidden = output.hidden;
-      output.parentElement!.scrollTop = 0;
-    });
-  }
-  replay.addEventListener("click", () => {
-    output.parentElement!.scrollTop = 0;
-    output.hidden = true;
-    // Flush the hidden state so the CSS sequence restarts.
-    void output.offsetHeight;
-    output.hidden = false;
-  });
-</script>
 <style>
   aside {
     margin-top: 20px;

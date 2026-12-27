@@ -13,31 +13,6 @@ const { command, primary } = Astro.props;
     <path class="check" d="m4 12 5 5L20 6"/>
   </svg>
 </button>
-<script>
-  const feedback = document.getElementById("copy-feedback")!;
-  let timer: ReturnType<typeof setTimeout>;
-  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-copy]")) {
-    button.addEventListener("click", async () => {
-      clearTimeout(timer);
-      document.querySelector(".copied")?.classList.remove("copied");
-      try {
-        await navigator.clipboard.writeText(button.dataset.copy!);
-        feedback.textContent = "Command copied";
-        button.classList.add("copied");
-      } catch {
-        const range = document.createRange();
-        range.selectNodeContents(button.querySelector("code")!);
-        window.getSelection()?.removeAllRanges();
-        window.getSelection()?.addRange(range);
-        feedback.textContent = "Command selected. Copy it manually.";
-      }
-      timer = setTimeout(() => {
-        feedback.textContent = "";
-        button.classList.remove("copied");
-      }, 2000);
-    });
-  }
-</script>
 <style>
   .command {
     display: inline-flex;
