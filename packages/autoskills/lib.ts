@@ -322,16 +322,15 @@ export function readPackageJson(dir: string): Record<string, unknown> | null {
   }
 }
 
-export function getAllPackageNames(pkg: Record<string, unknown> | null): string[] {
-  if (!pkg) return [];
+export function packageSection(pkg: Record<string, unknown> | null, key: string) {
+  const value = pkg?.[key];
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
 
+export function getAllPackageNames(pkg: Record<string, unknown> | null): string[] {
   return [
-    ...Object.keys(
-      pkg.dependencies && typeof pkg.dependencies === "object" ? pkg.dependencies : {},
-    ),
-    ...Object.keys(
-      pkg.devDependencies && typeof pkg.devDependencies === "object" ? pkg.devDependencies : {},
-    ),
+    ...Object.keys(packageSection(pkg, "dependencies")),
+    ...Object.keys(packageSection(pkg, "devDependencies")),
   ];
 }
 

@@ -42,6 +42,19 @@ describe("resolveWorkspaces", () => {
     deepStrictEqual(resolveWorkspaces(tmp.path), []);
   });
 
+  it("ignores malformed dependency and script sections without losing valid evidence", () => {
+    writePackageJson(tmp.path, { dependencies: { react: "19" } });
+    const expected = recommend(tmp.path);
+    writePackageJson(tmp.path, {
+      dependencies: { react: "19" },
+      devDependencies: ["astro", "next"],
+      peerDependencies: "vue",
+      optionalDependencies: null,
+      scripts: ["node server.js"],
+    });
+    deepStrictEqual(recommend(tmp.path), expected);
+  });
+
   it("returns empty array when no package.json exists", () => {
     deepStrictEqual(resolveWorkspaces(tmp.path), []);
   });

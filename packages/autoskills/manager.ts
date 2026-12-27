@@ -8,6 +8,13 @@ import type { detectProjects } from "./lib.ts";
 
 const scripts = /\.(?:[cm]?[jt]s|py|rb|sh|bash|ps1|cmd|bat|exe|pl|php|wasm)$/i;
 
+function externalCommands(body: string) {
+  const found = new Set<string>();
+  const pattern = /(?:^|[\s`$])(curl|wget|npx|pnpm dlx|bunx|gh api)\s/gm;
+  for (const match of body.matchAll(pattern)) found.add(match[1]);
+  return [...found];
+}
+
 export function contextReport(inventory: InstalledSkill[]) {
   const unique = new Map<string, InstalledSkill>();
   for (const item of inventory) {
@@ -136,11 +143,6 @@ export function projectReport(
     const security = securityCheckForEntry(name, entry);
     const canonical = copies.find((s) => s.drawer === ".agents");
     const allowedTools = canonical?.frontmatter["allowed-tools"];
-    const networkHints = [
-      ...new Set(
-        [...body.matchAll(/(?:^|[\s`$])(curl|wget|npx|pnpm dlx|bunx|gh api)\s/gm)].map((m) => m[1]),
-      ),
-    ];
     return {
       name,
       skill: entry.skillPath,
@@ -154,7 +156,7 @@ export function projectReport(
       registryHash: entry.bundleHash,
       localHash: bundle?.hash,
       allowedTools,
-      networkHints,
+      networkHints: externalCommands(body),
       previousHash: record?.previousHash,
       changedFiles,
       security,

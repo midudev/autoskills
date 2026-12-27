@@ -27,23 +27,33 @@ export async function responseBytes(response: Response, maxBytes: number) {
   }
   const reader = response.body?.getReader();
   if (!reader) return Buffer.alloc(0);
-  const chunks: Uint8Array[] = [];
+  // Bound memory by bytes, even for streams that yield tiny fragments.
+  // Grow geometrically and keep a single-chunk response at its exact size.
+  let bytes = Buffer.alloc(0);
   let length = 0;
   try {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      length += value.length;
-      if (length > maxBytes) {
+      if (!value.length) continue;
+      const next = length + value.length;
+      if (next > maxBytes) {
         await reader.cancel();
         throw new Error("Response too large");
       }
-      chunks.push(value);
+      if (next > bytes.length) {
+        const capacity = Math.min(maxBytes, Math.max(next, bytes.length * 2));
+        const larger = Buffer.allocUnsafe(capacity);
+        bytes.copy(larger, 0, 0, length);
+        bytes = larger;
+      }
+      bytes.set(value, length);
+      length = next;
     }
   } finally {
     reader.releaseLock();
   }
-  return Buffer.concat(chunks, length);
+  return bytes.subarray(0, length);
 }
 
 interface DownloadOptions {

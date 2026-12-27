@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { readRegularFile } from "./files.ts";
 import { join, relative } from "node:path";
-import { collectSkills, detectProjects, parseSkillPath } from "./lib.ts";
+import { collectSkills, detectProjects, packageSection, parseSkillPath } from "./lib.ts";
 
 export const intents = {
   performance: /perf|react-best-practices|next-cache|vite$|gsap-utils/,
@@ -79,13 +79,13 @@ export function recommend(
       "peerDependencies",
       "optionalDependencies",
     ]) {
-      for (const [name, v] of Object.entries(pkg?.[group] ?? {}))
+      for (const [name, v] of Object.entries(packageSection(pkg, group)))
         if (typeof v === "string") deps.set(name, v);
     }
     function major(name: string) {
       return Number(deps.get(name)?.match(/^[~^= ]*(\d+)/)?.[1]);
     }
-    const scripts = Object.values(pkg?.scripts ?? {})
+    const scripts = Object.values(packageSection(pkg, "scripts"))
       .filter((value) => typeof value === "string")
       .join(" ");
     const pending = new Set<string>();

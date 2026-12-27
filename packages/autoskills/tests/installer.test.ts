@@ -283,6 +283,26 @@ describe("verified bundles", () => {
     }
   });
 
+  it("counts streamed bytes even with empty chunks and an inaccurate content length", async () => {
+    const source = Buffer.from("0123456789".repeat(250));
+    const response = () => {
+      let i = 0;
+      return new Response(
+        new ReadableStream({
+          pull(controller) {
+            if (i >= source.length) return controller.close();
+            if (i === 0) controller.enqueue(new Uint8Array());
+            controller.enqueue(source.subarray(i, i + 7));
+            i += 7;
+          },
+        }),
+        { headers: { "content-length": "1" } },
+      );
+    };
+    deepEqual(await responseBytes(response(), source.length), source);
+    await rejects(responseBytes(response(), source.length - 1), /too large/);
+  });
+
   it("merges unrelated pins and makes a repeat frozen install read-only", async () => {
     const { entry, projectDir, registryDir, packed } = fixture();
     const other = { source: "owner/external", sourceType: "github", computedHash: "other" };

@@ -301,6 +301,7 @@ describe("manager lifecycle", () => {
   });
   it("limits diffs and retains inserted and deleted line numbers", () => {
     deepStrictEqual(lineChanges("a\nb\nc", "a\nd\nc"), ["- 2  b", "+ 2  d"]);
+    deepStrictEqual(lineChanges("", "a\nb\nc\nd\n", 2), ["+ 1  a", "+ 2  b"]);
     strictEqual(lineChanges("x\n".repeat(2000), "y\n".repeat(2000)), null);
   });
 });

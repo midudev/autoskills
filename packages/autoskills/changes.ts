@@ -5,7 +5,7 @@ import { checkDrawer, inspectBundle } from "./integrity.ts";
 import type { Candidate } from "./manager.ts";
 
 // Strip common edges before LCS. Bound memory on generated or unusually large files.
-export function lineChanges(before: string, after: string) {
+export function lineChanges(before: string, after: string, limit = Infinity) {
   const a = before.split("\n"),
     b = after.split("\n");
   let start = 0,
@@ -31,7 +31,7 @@ export function lineChanges(before: string, after: string) {
   const lines: string[] = [];
   let i = 0,
     j = 0;
-  while (i < n || j < m) {
+  while ((i < n || j < m) && lines.length < limit) {
     if (i < n && j < m && a[start + i] === b[start + j]) {
       i++;
       j++;
@@ -53,10 +53,11 @@ export async function changes(dir: string, item: Candidate) {
       i < 10 && change !== "added"
         ? readRegularFile(join(local, file), 1_200_000, true).toString("utf8")
         : "";
-    const after = i < 10 && change !== "deleted" ? source.get(file)!.toString("utf8") : "";
+    const after =
+      i < 10 && change !== "deleted" ? source.get(file)!.toString("utf8", 0, 1_200_000) : "";
     const diff =
       i < 10 && before.length + after.length < 300000 && !(before + after).includes("\0")
-        ? lineChanges(before, after)
+        ? lineChanges(before, after, 121)
         : null;
     return { file, change, lines: diff?.slice(0, 120), truncated: !diff || diff.length > 120 };
   });
