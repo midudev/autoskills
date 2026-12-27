@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
+import { log, terminalText } from "../colors.ts";
+import { windowsCommand } from "../executables.ts";
 import { readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -52,23 +54,13 @@ function normalizeRepoUrl(rawUrl) {
   return url;
 }
 
-/**
- * Executes a shell command synchronously and returns its trimmed stdout.
- * @param {string} cmd - Command to run.
- * @param {import('node:child_process').ExecSyncOptions} [opts]
- * @returns {string} Trimmed stdout output.
- */
-function run(cmd, opts = {}) {
-  return execSync(cmd, { encoding: "utf-8", cwd: ROOT, stdio: "pipe", ...opts }).trim();
+// Git tags and subjects come from the repository. Keep them out of the shell.
+function git(args, cwd = REPO_ROOT) {
+  return execFileSync("git", args, { encoding: "utf-8", cwd, stdio: "pipe" }).trim();
 }
 
-/**
- * Executes a shell command with inherited stdio so output is visible to the user.
- * @param {string} cmd - Command to run.
- * @param {import('node:child_process').ExecSyncOptions} [opts]
- */
-function runVisible(cmd, opts = {}) {
-  execSync(cmd, { cwd: ROOT, stdio: "inherit", ...opts });
+function runScript(name) {
+  execFileSync("bun", ["run", name], { cwd: ROOT, stdio: "inherit" });
 }
 
 /**
@@ -99,7 +91,7 @@ function bumpVersion(version, type) {
  */
 function getLastTag() {
   try {
-    return run("git describe --tags --abbrev=0", { cwd: REPO_ROOT });
+    return git(["describe", "--tags", "--abbrev=0"]);
   } catch {
     return null;
   }
@@ -111,17 +103,22 @@ function getLastTag() {
  * @returns {{ message: string, hash: string }[]}
  */
 function getCommitsSinceTag(tag) {
-  const range = tag ? `${tag}..HEAD` : "HEAD";
-  const log = run(`git log ${range} --no-merges --pretty=format:"%s|%h" -- packages/autoskills/`, {
-    cwd: REPO_ROOT,
-  });
-  if (!log) return [];
-  return log
+  const range = tag ? "refs/tags/" + tag + "..HEAD" : "HEAD";
+  const history = git([
+    "log",
+    "--no-merges",
+    "--pretty=format:%s%x00%h",
+    range,
+    "--",
+    "packages/autoskills/",
+  ]);
+  if (!history) return [];
+  return history
     .split("\n")
     .filter(Boolean)
     .map((line) => {
-      const [message, hash] = line.split("|");
-      return { message, hash };
+      const [message, hash] = line.split("\0");
+      return { message: terminalText(message), hash };
     });
 }
 
@@ -235,12 +232,14 @@ if (!bump || !VALID_BUMPS.includes(bump)) {
 const pkg = JSON.parse(readFileSync(PKG_PATH, "utf-8"));
 const repoUrl = normalizeRepoUrl(pkg.repository?.url);
 const currentVersion = pkg.version;
+if (typeof currentVersion !== "string" || !/^\d+\.\d+\.\d+$/.test(currentVersion))
+  fail("La versión actual debe usar el formato major.minor.patch");
 const newVersion = bumpVersion(currentVersion, bump);
 const originalPkgContent = readFileSync(PKG_PATH, "utf-8");
 const originalChangelogContent = existsSync(CHANGELOG_PATH)
   ? readFileSync(CHANGELOG_PATH, "utf-8")
   : null;
-const releaseStartHead = run("git rev-parse HEAD", { cwd: REPO_ROOT });
+const releaseStartHead = git(["rev-parse", "HEAD"]);
 
 let commitCreated = false;
 let tagCreated = false;
@@ -250,12 +249,12 @@ let tagCreated = false;
  * This keeps failed releases from leaving bumped versions, tags or commits behind.
  */
 function rollbackRelease() {
-  console.log("\n↩️  Revirtiendo cambios locales de la release fallida...");
+  log("\n↩️  Revirtiendo cambios locales de la release fallida...");
 
   if (tagCreated) {
     try {
-      run(`git tag -d v${newVersion}`, { cwd: REPO_ROOT });
-      console.log(`✅ Tag v${newVersion} eliminado`);
+      git(["tag", "-d", "v" + newVersion]);
+      log(`✅ Tag v${newVersion} eliminado`);
     } catch {
       console.warn(`⚠️  No se pudo eliminar el tag v${newVersion}`);
     }
@@ -263,11 +262,12 @@ function rollbackRelease() {
 
   if (commitCreated) {
     try {
-      run(`git reset --hard ${releaseStartHead}`, { cwd: REPO_ROOT });
-      console.log("✅ Commit de release revertido");
+      git(["reset", "--keep", releaseStartHead]);
+      log("✅ Commit de release revertido");
       return;
     } catch {
       console.warn("⚠️  No se pudo revertir el commit de release automáticamente");
+      return;
     }
   }
 
@@ -283,31 +283,31 @@ function rollbackRelease() {
       writeFileSync(CHANGELOG_PATH, originalChangelogContent);
     }
 
-    run("git restore --staged package.json CHANGELOG.md", { cwd: ROOT });
-    console.log("✅ package.json y CHANGELOG.md restaurados");
+    git(["restore", "--staged", "--", "package.json", "CHANGELOG.md"], ROOT);
+    log("✅ package.json y CHANGELOG.md restaurados");
   } catch {
     console.warn("⚠️  No se pudieron restaurar todos los archivos automáticamente");
   }
 }
 
-console.log(`\n📦 ${pkg.name} ${currentVersion} → ${newVersion} (${bump})\n`);
+log(`\n📦 ${pkg.name} ${currentVersion} → ${newVersion} (${bump})\n`);
 
 // 1. Ensure release is run only on main and from a fully clean working tree.
-const currentBranch = run("git branch --show-current", { cwd: REPO_ROOT });
+const currentBranch = git(["branch", "--show-current"]);
 if (currentBranch !== "main") {
   fail(`La release solo se puede ejecutar en main. Rama actual: ${currentBranch}`);
 }
 
-const status = run("git status --porcelain -- .", { cwd: REPO_ROOT });
+const status = git(["status", "--porcelain", "--", "."]);
 const dirtyFiles = status.split("\n").filter((f) => f.trim());
 if (dirtyFiles.length) {
   fail(`Hay cambios sin commitear:\n${dirtyFiles.join("\n")}`);
 }
 
 // 2. Ensure every advertised skill is present and installable from the registry.
-console.log("🧭 Validando skills registry...");
+log("🧭 Validando skills registry...");
 try {
-  runVisible("bun run validate:registry");
+  runScript("validate:registry");
 } catch {
   fail(
     "El registry no coincide con skills-map. Ejecuta sync:skills y corrige el registry antes de publicar.",
@@ -315,16 +315,16 @@ try {
 }
 
 // 3. Run tests
-console.log("🧪 Ejecutando tests...");
+log("🧪 Ejecutando tests...");
 try {
-  runVisible("bun run test");
-  runVisible("bun run test:node");
+  runScript("test");
+  runScript("test:node");
 } catch {
   fail("Los tests han fallado. Arregla los errores antes de publicar.");
 }
 
 // 4. Generate changelog
-console.log("\n📝 Generando changelog...");
+log("\n📝 Generando changelog...");
 const lastTag = getLastTag();
 const commits = getCommitsSinceTag(lastTag);
 
@@ -335,33 +335,32 @@ if (commits.length === 0) {
 const categories = categorizeCommits(commits);
 const changelogEntry = buildChangelog(newVersion, categories, repoUrl);
 
-console.log(changelogEntry);
+log(changelogEntry);
 
 try {
   // 5. Update version in package.json
   pkg.version = newVersion;
   writeFileSync(PKG_PATH, JSON.stringify(pkg, null, 2) + "\n");
-  console.log(`✅ package.json actualizado a ${newVersion}`);
+  log(`✅ package.json actualizado a ${newVersion}`);
 
   // 6. Update CHANGELOG.md
   updateChangelog(changelogEntry);
-  console.log("✅ CHANGELOG.md actualizado");
+  log("✅ CHANGELOG.md actualizado");
 
   // 7. Git commit + tag
-  console.log("\n🔖 Creando commit y tag...");
-  run(`git add package.json CHANGELOG.md`, { cwd: ROOT });
-  run(`git commit -m "release: v${newVersion}"`, { cwd: REPO_ROOT });
+  log("\n🔖 Creando commit y tag...");
+  git(["add", "--", "package.json", "CHANGELOG.md"], ROOT);
+  git(["commit", "-m", "release: v" + newVersion]);
   commitCreated = true;
-  run(`git tag -a v${newVersion} -m "v${newVersion}"`, { cwd: REPO_ROOT });
+  git(["tag", "-a", "v" + newVersion, "-m", "v" + newVersion]);
   tagCreated = true;
 
   // 8. Build TypeScript
-  console.log("\n🔨 Compilando TypeScript...");
-  run("rm -rf dist");
-  runVisible("bun run build");
+  log("\n🔨 Compilando TypeScript...");
+  runScript("build");
 
   // 9. Publish to npm
-  console.log("\n🚀 Publicando en npm...");
+  log("\n🚀 Publicando en npm...");
   const cleanEnv = Object.fromEntries(
     Object.entries(process.env).filter(
       ([k]) =>
@@ -370,41 +369,44 @@ try {
         k.startsWith("npm_config_//"),
     ),
   );
-  execSync("npm publish --access public", {
-    cwd: ROOT,
-    stdio: "inherit",
-    env: cleanEnv,
-  });
+  const windows = process.platform === "win32";
+  execFileSync(
+    windows ? windowsCommand() : "npm",
+    windows ? ["/d", "/c", "npm publish --access public"] : ["publish", "--access", "public"],
+    {
+      cwd: ROOT,
+      stdio: "inherit",
+      env: cleanEnv,
+    },
+  );
 
   // 10. Push to GitHub
-  console.log("\n📤 Pusheando a GitHub...");
-  run("git push", { cwd: REPO_ROOT });
-  run("git push --tags", { cwd: REPO_ROOT });
+  log("\n📤 Pusheando a GitHub...");
+  git(["push"]);
+  git(["push", "--tags"]);
 } catch (error) {
   rollbackRelease();
   const message = error instanceof Error ? error.message : String(error);
-  fail(`La release falló y se revirtieron los cambios locales.\n${message}`);
+  fail(`La release falló. Comprueba el estado local antes de reintentar.\n${message}`);
 }
 
 // 11. Create GitHub release
-console.log("\n🏷️  Creando GitHub Release...");
+log("\n🏷️  Creando GitHub Release...");
 const releaseNotes = changelogEntry.replace(/^## .*\n\n/, "");
-const tempFile = resolve(ROOT, ".release-notes-tmp.md");
-writeFileSync(tempFile, releaseNotes);
-
 try {
-  run(
-    `gh release create v${newVersion} --title "v${newVersion}" --notes-file .release-notes-tmp.md`,
-    { cwd: ROOT },
+  execFileSync(
+    "gh",
+    ["release", "create", "v" + newVersion, "--title", "v" + newVersion, "--notes-file", "-"],
+    {
+      cwd: ROOT,
+      input: releaseNotes,
+      stdio: "pipe",
+    },
   );
-  console.log(`✅ Release v${newVersion} creada en GitHub`);
+  log(`✅ Release v${newVersion} creada en GitHub`);
 } catch {
   console.warn(`⚠️  No se pudo crear la release en GitHub (¿tienes gh instalado y autenticado?)`);
   console.warn(`   Puedes crearla manualmente: ${repoUrl}/releases/new?tag=v${newVersion}`);
-} finally {
-  try {
-    run(`rm .release-notes-tmp.md`);
-  } catch {}
 }
 
-console.log(`\n🎉 ¡Release v${newVersion} completada!\n`);
+log(`\n🎉 ¡Release v${newVersion} completada!\n`);
