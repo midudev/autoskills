@@ -53,15 +53,23 @@ export function manifestFiles(name: string, entry: RegistryEntry) {
 }
 
 export function checkedPaths(paths: string[], sha256: Record<string, string>) {
-  if (!paths.length || paths.length > MAX_BUNDLE_FILES) throw new Error("Invalid file count");
   const files = new Map<string, string>();
-  const names = new Set<string>();
-  const directories = new Set<string>();
-  for (const raw of paths) {
-    const file = registryPath(raw);
-    const hash = sha256?.[raw] ?? sha256?.[file];
+  const normalized = validatePaths(paths);
+  for (const [i, file] of normalized.entries()) {
+    const hash = sha256?.[paths[i]] ?? sha256?.[file];
     if (typeof hash !== "string" || !HASH.test(hash))
       throw new Error("no recorded hash for " + file);
+    files.set(file, hash);
+  }
+  return files;
+}
+
+export function validatePaths(paths: string[]) {
+  if (!paths.length || paths.length > MAX_BUNDLE_FILES) throw new Error("Invalid file count");
+  const names = new Set<string>();
+  const directories = new Set<string>();
+  return paths.map((raw) => {
+    const file = registryPath(raw);
     const key = file.normalize("NFC").toLowerCase();
     if (names.has(key) || directories.has(key)) throw new Error("Duplicate registry path: " + file);
     names.add(key);
@@ -70,11 +78,10 @@ export function checkedPaths(paths: string[], sha256: Record<string, string>) {
       if (names.has(parent)) throw new Error("Conflicting registry path: " + file);
       directories.add(parent);
     }
-    files.set(file, hash);
-  }
-  if (files.size + directories.size > MAX_BUNDLE_FILES)
-    throw new Error("Too many registry entries");
-  return files;
+    if (names.size + directories.size > MAX_BUNDLE_FILES)
+      throw new Error("Too many registry entries");
+    return file;
+  });
 }
 
 export function verifyBundleHash(files: ReadonlyMap<string, string>, expected: string) {

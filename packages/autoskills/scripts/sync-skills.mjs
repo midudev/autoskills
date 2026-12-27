@@ -6,31 +6,29 @@
 // Meant to be run by maintainers only — never by end users.
 
 import { spawnSync } from "node:child_process";
-import {
-  createWriteStream,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
-import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, rmSync, lstatSync, renameSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { pipeline } from "node:stream/promises";
+import { archiveFiles, gitFiles, readSelectedFiles, selectSkills } from "./sync-files.mjs";
+import { readRegularFile, realChild } from "../files.ts";
+import { responseBytes } from "../downloads.ts";
+import { digest, MAX_FILE_BYTES } from "../integrity.ts";
+import {
+  assertSkillName,
+  manifestFiles,
+  readRegistryFiles,
+  verifyBundleHash,
+} from "../registry-files.ts";
+import { prepareRegistry } from "./registry-update.mjs";
 
 import Anthropic from "@anthropic-ai/sdk";
 
 import { SKILLS_MAP, COMBO_SKILLS_MAP, FRONTEND_BONUS_SKILLS } from "../skills-map.ts";
 import { parseSkillPath } from "../lib.ts";
-import { bold, cyan, dim, green, log, red, yellow } from "../colors.ts";
+import { bold, cyan, dim, green, log, red, yellow, terminalText } from "../colors.ts";
 import { REVIEW_PROMPT_VERSION, isTextFile, reviewModels, reviewSkill } from "./skill-review.mjs";
-
-process.loadEnvFile();
 
 // ── Config ───────────────────────────────────────────────────
 
@@ -39,8 +37,11 @@ const PKG_ROOT = resolve(__dirname, "..");
 const REGISTRY_DIR = join(PKG_ROOT, "skills-registry");
 const MANIFEST_PATH = join(REGISTRY_DIR, "index.json");
 const REPORT_PATH = join(__dirname, "sync-skills.report.json");
+const envFile = join(PKG_ROOT, ".env");
+if (lstatSync(envFile, { throwIfNoEntry: false })?.isFile()) process.loadEnvFile(envFile);
 
-const REVIEW_CONCURRENCY = Number(process.env.AUTOSKILLS_REVIEW_CONCURRENCY) || 8;
+const concurrency = Number(process.env.AUTOSKILLS_REVIEW_CONCURRENCY);
+const REVIEW_CONCURRENCY = Number.isSafeInteger(concurrency) && concurrency > 0 ? concurrency : 8;
 const GITHUB_TOKEN = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || "";
 
 const SKIP_NAMES = new Set();
@@ -116,7 +117,7 @@ function collectRetryFailedSkillNames() {
     throw new Error(`retry report not found: ${REPORT_PATH}`);
   }
 
-  const report = JSON.parse(readFileSync(REPORT_PATH, "utf-8"));
+  const report = JSON.parse(readRegularFile(REPORT_PATH, 8 * 1024 * 1024).toString("utf8"));
   const retry = new Set();
   const add = (entry) => {
     const skill = typeof entry === "string" ? entry : entry?.skill;
@@ -141,6 +142,8 @@ function groupSkillsByRepo(skills, retryFailed = null) {
     if (!skillName || SKIP_NAMES.has(skillName)) continue;
     if (FLAGS.only && !FLAGS.only.has(skillName)) continue;
     if (retryFailed && !retryFailed.has(skillName)) continue;
+    assertSkillName(skillName);
+    if (!/^[\w-][\w.-]*\/[\w-][\w.-]*$/.test(repo)) throw new Error("Invalid upstream repository");
     if (!byRepo.has(repo)) byRepo.set(repo, []);
     byRepo.get(repo).push({ full, skillName });
   }
@@ -149,17 +152,28 @@ function groupSkillsByRepo(skills, retryFailed = null) {
 
 // ── GitHub helpers ───────────────────────────────────────────
 
-async function ghFetch(url) {
-  const headers = {
-    "User-Agent": "autoskills-sync",
-    Accept: "application/vnd.github+json",
-    "X-GitHub-Api-Version": "2022-11-28",
-  };
+async function ghFetch(url, bytes, signal = AbortSignal.timeout(30_000)) {
+  const { origin } = new URL(url);
+  if (
+    ![
+      "https://api.github.com",
+      "https://codeload.github.com",
+      "https://raw.githubusercontent.com",
+    ].includes(origin)
+  )
+    throw new Error("Unexpected upstream origin");
+  const headers = { "User-Agent": "autoskills-sync" };
+  if (origin === "https://api.github.com") {
+    headers.Accept = "application/vnd.github+json";
+    headers["X-GitHub-Api-Version"] = "2022-11-28";
+  }
   if (GITHUB_TOKEN) headers.Authorization = `Bearer ${GITHUB_TOKEN}`;
-  const res = await fetch(url, { headers });
+  const res = await fetch(url, { headers, signal, redirect: "error" });
   if (!res.ok) {
+    await res.body?.cancel();
     const resetAt = Number(res.headers.get("x-ratelimit-reset") || 0) * 1000;
-    const resetSuffix = resetAt ? ` (resets ${new Date(resetAt).toISOString()})` : "";
+    const resetSuffix =
+      resetAt > 0 && resetAt < 8.64e15 ? ` (resets ${new Date(resetAt).toISOString()})` : "";
     if (res.status === 403 && res.headers.get("x-ratelimit-remaining") === "0") {
       throw new Error(
         `GitHub 403 rate limit exceeded${resetSuffix} for ${url}. Set GITHUB_TOKEN or GH_TOKEN to increase the limit.`,
@@ -167,7 +181,7 @@ async function ghFetch(url) {
     }
     throw new Error(`GitHub ${res.status} ${res.statusText} for ${url}`);
   }
-  return res;
+  return responseBytes(res, bytes);
 }
 
 function resolveRepoHead(repo) {
@@ -176,11 +190,14 @@ function resolveRepoHead(repo) {
     ["ls-remote", "--symref", `https://github.com/${repo}.git`, "HEAD"],
     {
       encoding: "utf-8",
+      timeout: 30_000,
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
   if (result.status !== 0) {
-    throw new Error(`git ls-remote failed for ${repo}: ${result.stderr.trim() || "unknown error"}`);
+    throw new Error(
+      `git ls-remote failed for ${repo}: ${result.stderr?.trim() || "unknown error"}`,
+    );
   }
 
   let defaultBranch = "main";
@@ -202,147 +219,50 @@ function resolveRepoHead(repo) {
   return { defaultBranch, sha };
 }
 
-async function resolveRepoInfo(repo) {
-  const res = await ghFetch(`https://api.github.com/repos/${repo}`);
-  const body = await res.json();
+async function fetchSkills(repo, sha, names) {
+  const api = "https://api.github.com/repos/" + repo;
+  if (typeof Bun !== "undefined" && Bun.Archive) {
+    const info = JSON.parse((await ghFetch(api, 1024 * 1024)).toString("utf8"));
+    if (Number.isSafeInteger(info.size) && info.size < 50_000) {
+      const url = "https://codeload.github.com/" + repo + "/tar.gz/" + sha;
+      const compressed = await ghFetch(url, 64 * 1024 * 1024, AbortSignal.timeout(180_000));
+      const tree = await archiveFiles(compressed);
+      return {
+        selected: selectSkills(tree, names, false),
+        read: async ({ file }) => Buffer.from(await file.arrayBuffer()),
+      };
+    }
+  }
+
+  const url = api + "/git/trees/" + sha + "?recursive=1";
+  const data = JSON.parse((await ghFetch(url, 32 * 1024 * 1024)).toString("utf8"));
+  if (data.truncated || !Array.isArray(data.tree))
+    throw new Error("Incomplete git tree for " + repo);
+  const tree = data.tree.filter((t) => t.type === "blob" && ["100644", "100755"].includes(t.mode));
   return {
-    sizeKB: body.size || 0,
+    selected: selectSkills(tree, names),
+    read({ path }, signal) {
+      const suffix = path.split("/").map(encodeURIComponent).join("/");
+      const raw = "https://raw.githubusercontent.com/" + repo + "/" + sha + "/" + suffix;
+      return ghFetch(raw, MAX_FILE_BYTES, AbortSignal.any([signal, AbortSignal.timeout(30_000)]));
+    },
   };
-}
-
-// Tarball download size threshold (KB). Above this we use per-file fetch.
-const HEAVY_REPO_KB = 50_000;
-// Hard timeout for tarball downloads. Some repos have slow codeload CDNs.
-const TARBALL_TIMEOUT_MS = 180_000;
-
-async function downloadTarball(repo, sha, destFile) {
-  const url = `https://codeload.github.com/${repo}/tar.gz/${sha}`;
-  const headers = { "User-Agent": "autoskills-sync" };
-  if (GITHUB_TOKEN) headers.Authorization = `Bearer ${GITHUB_TOKEN}`;
-  const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), TARBALL_TIMEOUT_MS);
-  try {
-    const res = await fetch(url, { headers, signal: ac.signal });
-    if (!res.ok || !res.body) {
-      throw new Error(`Tarball fetch failed: ${res.status} ${url}`);
-    }
-    await pipeline(res.body, createWriteStream(destFile));
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function fetchRepoTree(repo, sha) {
-  const res = await ghFetch(`https://api.github.com/repos/${repo}/git/trees/${sha}?recursive=1`);
-  const body = await res.json();
-  if (body.truncated) {
-    throw new Error(`git tree truncated for ${repo}@${sha.slice(0, 7)}`);
-  }
-  return body.tree || [];
-}
-
-function findSkillDirsInTree(tree, skillName) {
-  // Returns array of { dir } where dir/SKILL.md exists in the tree.
-  const skillPaths = tree
-    .filter((t) => t.type === "blob" && /(^|\/)SKILL\.md$/i.test(t.path))
-    .map((t) => t.path);
-
-  const candidates = [];
-  for (const p of skillPaths) {
-    const parts = p.split("/");
-    parts.pop();
-    const parent = parts[parts.length - 1];
-    if (parent === skillName) {
-      candidates.push(parts.join("/"));
-      continue;
-    }
-    // Fallback: <skillName>/skills/SKILL.md
-    if (parent === "skills" && parts[parts.length - 2] === skillName) {
-      candidates.push(parts.join("/"));
-    }
-  }
-
-  // Fallback for single-SKILL-at-root repos.
-  if (candidates.length === 0 && skillPaths.includes("SKILL.md")) {
-    candidates.push("");
-  }
-
-  candidates.sort((a, b) => a.length - b.length);
-  return candidates;
-}
-
-async function downloadRawFile(repo, sha, repoPath, destFile) {
-  const url = `https://raw.githubusercontent.com/${repo}/${sha}/${repoPath}`;
-  const headers = { "User-Agent": "autoskills-sync" };
-  if (GITHUB_TOKEN) headers.Authorization = `Bearer ${GITHUB_TOKEN}`;
-  const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), TARBALL_TIMEOUT_MS);
-  try {
-    const res = await fetch(url, {
-      headers,
-      signal: ac.signal,
-    });
-    if (!res.ok || !res.body) {
-      throw new Error(`raw fetch failed: ${res.status} ${url}`);
-    }
-    mkdirSync(dirname(destFile), { recursive: true });
-    await pipeline(res.body, createWriteStream(destFile));
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function materializeSkillsFromTree(repo, sha, skillNames, destRoot) {
-  const tree = await fetchRepoTree(repo, sha);
-  const found = new Map(); // skillName → relative dir within destRoot
-  for (const skillName of skillNames) {
-    const dirs = findSkillDirsInTree(tree, skillName);
-    if (dirs.length === 0) continue;
-    const pick = dirs[0];
-    const blobs = tree.filter(
-      (t) =>
-        t.type === "blob" &&
-        (pick === "" ? true : t.path.startsWith(`${pick}/`) || t.path === pick),
-    );
-    // When pick === "" (repo root), only grab the single SKILL.md to avoid
-    // pulling in unrelated repo content.
-    const filtered = pick === "" ? blobs.filter((t) => t.path === "SKILL.md") : blobs;
-    for (const blob of filtered) {
-      const rel = pick === "" ? blob.path : blob.path.slice(pick.length + 1);
-      if (shouldSkipSkillFile(rel)) continue;
-      const dest = join(destRoot, skillName, rel);
-      await downloadRawFile(repo, sha, blob.path, dest);
-    }
-    found.set(skillName, join(destRoot, skillName));
-  }
-  return found;
-}
-
-function extractTarball(tarFile, destDir) {
-  const r = spawnSync("tar", ["-xzf", tarFile, "-C", destDir], {
-    stdio: FLAGS.verbose ? "inherit" : "pipe",
-  });
-  if (r.status !== 0) {
-    throw new Error(`tar extract failed (status ${r.status})`);
-  }
-  const entries = readdirSync(destDir);
-  const root = entries.find((e) => statSync(join(destDir, e)).isDirectory());
-  if (!root) throw new Error(`Empty tarball in ${destDir}`);
-  return join(destDir, root);
 }
 
 function runGit(args, label) {
   const result = spawnSync("git", args, {
     encoding: "utf-8",
+    maxBuffer: 32 * 1024 * 1024,
+    timeout: 180_000,
     stdio: ["ignore", "pipe", "pipe"],
   });
   if (result.status !== 0) {
-    throw new Error(`${label} failed: ${result.stderr.trim() || "unknown error"}`);
+    throw new Error(`${label} failed: ${result.stderr?.trim() || "unknown error"}`);
   }
   return result.stdout;
 }
 
-function materializeSkillsFromSparseClone(repo, branch, skillNames, destRoot) {
+function sparseSkills(repo, head, names, destRoot) {
   const repoDir = join(destRoot, "repo");
   runGit(
     [
@@ -352,121 +272,32 @@ function materializeSkillsFromSparseClone(repo, branch, skillNames, destRoot) {
       "--filter=blob:none",
       "--sparse",
       "--branch",
-      branch,
-      `https://github.com/${repo}.git`,
+      head.defaultBranch,
+      "--",
+      "https://github.com/" + repo + ".git",
       repoDir,
     ],
-    `git clone ${repo}`,
+    "git clone " + repo,
   );
-
-  const paths = runGit(
-    ["-C", repoDir, "ls-tree", "-r", "--name-only", "HEAD"],
-    `git ls-tree ${repo}`,
-  )
-    .split("\n")
-    .filter(Boolean);
-  const tree = paths.map((path) => ({ type: "blob", path }));
-  const found = new Map();
-  const sparsePatterns = new Set();
-
-  for (const skillName of skillNames) {
-    const dirs = findSkillDirsInTree(tree, skillName);
-    if (dirs.length === 0) continue;
-    const pick = dirs[0];
-    sparsePatterns.add(pick === "" ? "SKILL.md" : `${pick}/**`);
-    found.set(skillName, pick === "" ? repoDir : join(repoDir, pick));
-  }
-
-  if (sparsePatterns.size > 0) {
+  if (runGit(["-C", repoDir, "rev-parse", "HEAD"], "git rev-parse").trim() !== head.sha)
+    throw new Error("Upstream changed during sync: " + repo);
+  const tree = gitFiles(runGit(["-C", repoDir, "ls-tree", "-rz", "HEAD"], "git ls-tree " + repo));
+  const selected = selectSkills(tree, names);
+  const dirs = new Set([...selected.values()].map(({ dir }) => dir).filter(Boolean));
+  if (dirs.size) {
     runGit(
-      ["-C", repoDir, "sparse-checkout", "set", "--no-cone", ...sparsePatterns],
-      `git sparse-checkout ${repo}`,
+      ["-C", repoDir, "sparse-checkout", "set", "--cone", "--", ...dirs],
+      "git sparse-checkout " + repo,
     );
   }
-
-  return found;
-}
-
-// ── Filesystem walk ──────────────────────────────────────────
-
-const SKIP_DIRS = new Set([
-  ".git",
-  ".github",
-  ".vscode",
-  ".idea",
-  "node_modules",
-  "dist",
-  "build",
-  "out",
-  "coverage",
-  "__pycache__",
-  ".turbo",
-  ".cache",
-  ".next",
-  ".nuxt",
-  ".output",
-  ".svelte-kit",
-  "tests",
-  "test",
-  "__tests__",
-  "fixtures",
-  "examples",
-  "example",
-]);
-
-function shouldSkipSkillFile(rel) {
-  return rel.toLowerCase().endsWith(".zip");
-}
-
-function findSkillDir(repoRoot, skillName) {
-  const candidates = [];
-  (function walk(dir, depth) {
-    if (depth > 8) return;
-    let entries;
-    try {
-      entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const e of entries) {
-      if (!e.isDirectory()) continue;
-      if (SKIP_DIRS.has(e.name)) continue;
-      const p = join(dir, e.name);
-      if (e.name === skillName) {
-        if (existsSync(join(p, "SKILL.md"))) candidates.push(p);
-        else if (existsSync(join(p, "skills", "SKILL.md"))) candidates.push(join(p, "skills"));
-      }
-      walk(p, depth + 1);
-    }
-  })(repoRoot, 0);
-
-  if (candidates.length === 0) {
-    if (existsSync(join(repoRoot, "SKILL.md"))) {
-      return repoRoot;
-    }
-    return null;
-  }
-  candidates.sort((a, b) => a.length - b.length);
-  return candidates[0];
-}
-
-function listFilesRecursive(dir) {
-  const out = [];
-  (function walk(current) {
-    for (const e of readdirSync(current, { withFileTypes: true })) {
-      const p = join(current, e.name);
-      if (e.isDirectory()) {
-        walk(p);
-      } else if (e.isFile() && !shouldSkipSkillFile(relative(dir, p).split("\\").join("/"))) {
-        out.push(p);
-      }
-    }
-  })(dir);
-  return out.sort();
-}
-
-function sha256Hex(buf) {
-  return createHash("sha256").update(buf).digest("hex");
+  return {
+    selected,
+    read({ path }) {
+      const source = realChild(repoDir, join(repoDir, path));
+      if (!source) throw new Error("Invalid sparse checkout path");
+      return readRegularFile(source, MAX_FILE_BYTES);
+    },
+  };
 }
 
 // ── Review queue ─────────────────────────────────────────────
@@ -499,8 +330,12 @@ function reviewerInfo() {
   return { model: triage, adjudicator, promptVersion: REVIEW_PROMPT_VERSION };
 }
 
+let registryUpdate;
+
 function loadManifest() {
-  if (!existsSync(MANIFEST_PATH)) {
+  const root = lstatSync(REGISTRY_DIR, { throwIfNoEntry: false });
+  if (root && !root.isDirectory()) throw new Error("Unsafe registry directory");
+  if (!lstatSync(MANIFEST_PATH, { throwIfNoEntry: false })) {
     return {
       version: 1,
       generatedAt: new Date().toISOString(),
@@ -508,28 +343,14 @@ function loadManifest() {
       skills: {},
     };
   }
-  try {
-    return JSON.parse(readFileSync(MANIFEST_PATH, "utf-8"));
-  } catch {
-    return { version: 1, generatedAt: "", reviewer: {}, skills: {} };
-  }
-}
-
-function saveManifest(manifest) {
-  if (!existsSync(REGISTRY_DIR)) mkdirSync(REGISTRY_DIR, { recursive: true });
-  writeFileSync(MANIFEST_PATH, JSON.stringify(manifest, null, 2) + "\n");
+  const manifest = JSON.parse(readRegularFile(MANIFEST_PATH, 32 * 1024 * 1024).toString("utf8"));
+  if (!manifest?.skills || typeof manifest.skills !== "object" || Array.isArray(manifest.skills))
+    throw new Error("Invalid registry. Refusing to overwrite the previous manifest");
+  return manifest;
 }
 
 function writeSkillToRegistry(manifest, skill) {
-  const destDir = join(REGISTRY_DIR, skill.skillName);
-  rmSync(destDir, { recursive: true, force: true });
-  for (const f of skill.relFiles) {
-    const out = join(destDir, f.rel);
-    mkdirSync(dirname(out), { recursive: true });
-    writeFileSync(out, f.buf);
-  }
-
-  manifest.skills[skill.skillName] = {
+  const entry = {
     source: skill.repo,
     skillPath: skill.full,
     commitSha: skill.sha,
@@ -556,6 +377,11 @@ function writeSkillToRegistry(manifest, skill) {
       checkedAt: new Date().toISOString(),
     },
   };
+  if (!FLAGS.rereview) {
+    const contents = new Map(skill.relFiles.map(({ rel, buf }) => [rel, buf]));
+    registryUpdate.stage(skill.skillName, entry, contents);
+  }
+  manifest.skills[skill.skillName] = entry;
 }
 
 // Scripts are reviewed too: an attack can live in any file the agent may run.
@@ -568,11 +394,12 @@ function filesForReview(relFiles) {
 // Loads a skill as stored in the registry, checking every file against its hash
 // so a re-review never runs on files that differ from what users install.
 function readRegistrySkill(skillName, entry) {
-  const relFiles = entry.files.map((rel) => {
-    const buf = readFileSync(join(REGISTRY_DIR, skillName, rel));
-    if (sha256Hex(buf) !== entry.sha256[rel]) throw new Error(`hash mismatch for ${rel}`);
-    return { rel, buf };
-  });
+  const files = manifestFiles(skillName, entry);
+  verifyBundleHash(files, entry.bundleHash);
+  const relFiles = [];
+  readRegistryFiles(join(REGISTRY_DIR, skillName), files, (buf, rel) =>
+    relFiles.push({ rel, buf }),
+  );
   return {
     repo: entry.source,
     full: entry.skillPath,
@@ -596,13 +423,13 @@ async function reviewAndStore(skill, files, manifest, report) {
     ) {
       throw err;
     }
-    log(red(`   ✘ ${skill.full}`) + dim(` — review error: ${err.message}`));
+    log(red(`   ✘ ${skill.full}`) + dim(` — review error: ${terminalText(err.message)}`));
     report.errors.push({ skill: skill.full, reason: err.message });
     return;
   }
 
   if (review.decision === "block") {
-    log(red(`   ✘ ${skill.full}`) + dim(` — blocked: ${review.summary}`));
+    log(red(`   ✘ ${skill.full}`) + dim(` — blocked: ${terminalText(review.summary)}`));
     report.totals.rejected++;
     report.rejected.push({ skill: skill.full, summary: review.summary, model: review.model });
     return;
@@ -618,14 +445,14 @@ async function reviewAndStore(skill, files, manifest, report) {
     report.warned.push({ skill: skill.full, warnings: review.warnings, summary: review.summary });
     log(
       yellow(`   ⚠ ${skill.full}`) +
-        dim(` — allowed with warnings, ${written}: ${review.warnings.join("; ")}`),
+        dim(` — allowed with warnings, ${written}: ${terminalText(review.warnings.join("; "))}`),
     );
   } else if (review.securityStatus === "info") {
     report.totals.noted++;
     report.noted.push({ skill: skill.full, notes: review.warnings, summary: review.summary });
     log(
       cyan(`   ℹ ${skill.full}`) +
-        dim(` — allowed with notes, ${written}: ${review.warnings.join("; ")}`),
+        dim(` — allowed with notes, ${written}: ${terminalText(review.warnings.join("; "))}`),
     );
   } else {
     report.totals.approved++;
@@ -684,6 +511,7 @@ async function main() {
   }
 
   const manifest = loadManifest();
+  if (!FLAGS.dryRun) registryUpdate = prepareRegistry(REGISTRY_DIR);
   manifest.reviewer = reviewerInfo();
 
   const report = {
@@ -736,7 +564,7 @@ async function main() {
         try {
           queueReview(readRegistrySkill(skillName, entry));
         } catch (err) {
-          log(red(`   ✘ ${skillName}`) + dim(` — ${err.message}`));
+          log(red(`   ✘ ${skillName}`) + dim(` — ${terminalText(err.message)}`));
           report.errors.push({ skill: full, reason: err.message });
         }
       }
@@ -744,8 +572,7 @@ async function main() {
     }
 
     let sha;
-    let repoRoot;
-    let directSkillDirs = null; // skillName → absolute dir (used in per-file mode)
+    let upstream;
     const tmpDir = mkdtempSync(join(tmpdir(), "autoskills-sync-"));
 
     try {
@@ -763,35 +590,12 @@ async function main() {
         continue;
       }
 
-      if (!GITHUB_TOKEN) {
-        log(dim("   ↳ repo changed — using sparse git checkout"));
-        directSkillDirs = materializeSkillsFromSparseClone(
-          repo,
-          head.defaultBranch,
-          skills.map((s) => s.skillName),
-          tmpDir,
-        );
-      } else {
-        const info = await resolveRepoInfo(repo);
-
-        if (info.sizeKB > HEAVY_REPO_KB) {
-          log(dim(`   ↳ repo is ${(info.sizeKB / 1024).toFixed(0)} MB — using per-file fetch`));
-          const destRoot = join(tmpDir, "skills");
-          mkdirSync(destRoot, { recursive: true });
-          directSkillDirs = await materializeSkillsFromTree(
-            repo,
-            sha,
-            skills.map((s) => s.skillName),
-            destRoot,
-          );
-        } else {
-          const tarFile = join(tmpDir, "repo.tar.gz");
-          await downloadTarball(repo, sha, tarFile);
-          repoRoot = extractTarball(tarFile, tmpDir);
-        }
-      }
+      const names = skills.map((skill) => skill.skillName);
+      upstream = GITHUB_TOKEN
+        ? await fetchSkills(repo, sha, names)
+        : sparseSkills(repo, head, names, tmpDir);
     } catch (err) {
-      log(red(`   ✘ repo fetch failed: ${err.message}`));
+      log(red(`   ✘ repo fetch failed: ${terminalText(err.message)}`));
       for (const s of skills) {
         report.errors.push({ skill: s.full, reason: err.message });
       }
@@ -801,26 +605,24 @@ async function main() {
 
     for (const { full, skillName } of skills) {
       report.totals.skills++;
-      const skillDir = directSkillDirs
-        ? directSkillDirs.get(skillName) || null
-        : findSkillDir(repoRoot, skillName);
-      if (!skillDir) {
+      const selection = upstream.selected.get(skillName);
+      if (!selection) {
         log(red(`   ✘ ${skillName}`) + dim(` — SKILL.md not found in ${repo}`));
         report.totals.missing++;
         report.missing.push(full);
         continue;
       }
 
-      const files = listFilesRecursive(skillDir);
-      const relFiles = files.map((f) => ({
-        rel: relative(skillDir, f).split("\\").join("/"),
-        abs: f,
-        buf: readFileSync(f),
-      }));
-
-      const shaMap = {};
-      for (const f of relFiles) shaMap[f.rel] = sha256Hex(f.buf);
-      const bundleHash = sha256Hex(
+      let relFiles;
+      try {
+        relFiles = await readSelectedFiles(selection.files, upstream.read);
+      } catch (err) {
+        log(red("   ✘ " + skillName + " — " + terminalText(err.message)));
+        report.errors.push({ skill: full, reason: err.message });
+        continue;
+      }
+      const shaMap = Object.fromEntries(relFiles.map(({ rel, buf }) => [rel, digest(buf)]));
+      const bundleHash = digest(
         relFiles
           .map((f) => `${f.rel}:${shaMap[f.rel]}`)
           .sort()
@@ -849,10 +651,15 @@ async function main() {
 
   if (!FLAGS.dryRun) {
     manifest.generatedAt = new Date().toISOString();
-    saveManifest(manifest);
+    registryUpdate.commit(manifest);
+    const temp = REPORT_PATH + "." + randomUUID();
+    try {
+      writeFileSync(temp, JSON.stringify(report, null, 2) + "\n", { flag: "wx" });
+      renameSync(temp, REPORT_PATH);
+    } finally {
+      rmSync(temp, { force: true });
+    }
   }
-
-  writeFileSync(REPORT_PATH, JSON.stringify(report, null, 2) + "\n");
 
   log();
   log(bold("Summary"));
@@ -866,16 +673,18 @@ async function main() {
       `  ${dim(`${report.totals.missing} missing`)}` +
       `  ${dim(`${report.errors.length} errors`)}`,
   );
-  log(dim(`   report: ${relative(process.cwd(), REPORT_PATH)}`));
+  if (!FLAGS.dryRun) log(dim(`   report: ${relative(process.cwd(), REPORT_PATH)}`));
   log();
 
   const exitBad =
     report.totals.rejected > 0 || report.totals.missing > 0 || report.errors.length > 0;
-  process.exit(exitBad ? 1 : 0);
+  process.exitCode = exitBad ? 1 : 0;
 }
 
-main().catch((err) => {
-  log(red(`\n✘ Fatal: ${err.message}\n`));
-  if (FLAGS.verbose) console.error(err);
-  process.exit(1);
-});
+main()
+  .finally(() => registryUpdate?.close())
+  .catch((err) => {
+    log(red(`\n✘ Fatal: ${terminalText(err.message)}\n`));
+    if (FLAGS.verbose) console.error(err);
+    process.exit(1);
+  });
