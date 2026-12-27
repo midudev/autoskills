@@ -14,6 +14,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { readRegularFile } from "./files.ts";
+import { resolveTool, windowsCommand } from "./executables.ts";
 
 /** A Claude Code plugin that applies to the current project. */
 export interface ClaudePlugin {
@@ -183,11 +184,16 @@ export type ClaudeRunner = (args: string[], cwd: string) => Promise<void>;
 
 const runClaude: ClaudeRunner = (args, cwd) =>
   new Promise((done, reject) => {
+    const { file, env } = resolveTool("claude", cwd);
+    // Windows npm shims require cmd.exe. Only pass known plugin tokens and
+    // a quoted, absolute program path. Disable AutoRun and shell expansion.
+    const shim = process.platform === "win32" && file.endsWith(".cmd");
+    if (shim && (/["%!\p{Cc}]/u.test(file) || !args.every((arg) => /^[\w@.-]+$/.test(arg))))
+      throw new Error("Unexpected Claude Code launch argument");
     execFile(
-      "claude",
-      args,
-      // npm installs claude as a .cmd file on Windows, which needs a shell. Arguments are validated.
-      { cwd, timeout: 60_000, shell: process.platform === "win32" },
+      shim ? windowsCommand() : file,
+      shim ? ["/d", "/v:off", "/s", "/c", '""' + file + '" ' + args.join(" ") + '"'] : args,
+      { cwd, env, timeout: 60_000, windowsVerbatimArguments: shim },
       (error, stdout, stderr) => {
         if (!error) return done();
         if (error.code === "ENOENT") return reject(new Error("Claude Code is not in your PATH"));
@@ -206,6 +212,8 @@ export async function changePlugin(
 ): Promise<void> {
   const plugin = claudePlugins(homeDir, projectDir)?.find((p) => p.id === id);
   if (!plugin || !/^[\w][\w.-]*@[\w][\w.-]*$/.test(id)) throw new Error("Plugin not found");
+  if (!["enable", "disable", "uninstall"].includes(action))
+    throw new Error("Invalid plugin action");
   const synced = plugin.scope === "synced";
   if (synced && action === "uninstall")
     throw new Error("Remove this plugin from your claude.ai account");

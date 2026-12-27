@@ -327,6 +327,27 @@ describe("desk server", () => {
     }
   });
 
+  it("only applies synced preferences to skills from the home account", async () => {
+    const project = join(tmp.path, "project");
+    const home = join(tmp.path, "home");
+    const folder = ".claude/skills/synced/account/sample";
+    for (const root of [project, home]) writeFile(root, folder + "/SKILL.md", "# Demo");
+    const desk = await startDesk(project, home);
+    try {
+      const post = (root: string) =>
+        httpJson(desk.url + "/api/synced", {
+          method: "POST",
+          body: { ids: [skillIdForPath(join(root, folder))], enabled: false },
+        });
+      equal((await post(project)).status, 404);
+      ok(!existsSync(join(home, ".claude/settings.json")));
+      equal((await post(home)).status, 200);
+      ok(existsSync(join(home, ".claude/settings.json")));
+    } finally {
+      await desk.close();
+    }
+  });
+
   it("turns agents on and off through the API", async () => {
     const project = join(tmp.path, "project");
     const home = join(tmp.path, "home");

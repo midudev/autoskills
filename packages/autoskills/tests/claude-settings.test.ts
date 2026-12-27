@@ -10,13 +10,32 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
+import { resolveTool } from "../executables.ts";
 import { changePlugin, claudePlugins, setSyncedSkills } from "../claude-settings.ts";
 import { buildLibrary, scanInstalledSkills } from "../inventory.ts";
 import { useTmpDir, writeFile, writeJson } from "./helpers.ts";
 
 describe("Claude Code settings", () => {
   const tmp = useTmpDir();
+
+  it("only resolves external tools outside the project, even through linked PATH entries", () => {
+    const project = join(tmp.path, "checkout");
+    const local = join(project, "node_modules/.bin");
+    const alias = join(tmp.path, "alias");
+    const trusted = join(tmp.path, "trusted bin");
+    const file = process.platform === "win32" ? "claude.exe" : "claude";
+    for (const dir of [local, trusted]) {
+      writeFile(dir, file, "fixture only");
+      chmodSync(join(dir, file), 0o755);
+    }
+    symlinkSync(local, alias, "junction");
+    const unsafe = ["", ".", local, alias].join(delimiter);
+    throws(() => resolveTool("claude", project, unsafe), /outside this project/);
+    const resolved = resolveTool("claude", project, unsafe + delimiter + trusted);
+    equal(resolved.file, join(trusted, file));
+    equal(resolved.env.PATH, trusted);
+  });
 
   function setup() {
     const homeDir = join(tmp.path, "home");

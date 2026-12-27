@@ -279,6 +279,7 @@ interface ScanOptions {
 
 interface Scan {
   projectDir: string;
+  homeDir: string;
   managed: Set<string>;
   skills: InstalledSkill[];
   remaining?: Set<string>;
@@ -483,7 +484,7 @@ function scanRoot(root: string, scope: SkillScope, scan: Scan, projectDir: strin
 
   // Claude keeps the skills of the signed-in claude.ai account one level deeper.
   const synced = join(root, SYNCED_DRAWER);
-  const accounts = scope === "system" || realChild(root, synced) ? safeReaddir(synced) : [];
+  const accounts = root === scan.homeDir ? safeReaddir(synced) : [];
   for (const account of accounts) {
     if (!account.isDirectory() && !account.isSymbolicLink()) continue;
     const drawer = `${SYNCED_DRAWER}/${account.name}`;
@@ -517,6 +518,7 @@ function scanPaths(opts: InventoryOptions, options: ScanOptions) {
   const homeDir = resolveHomeDir(opts.homeDir);
   const scan: Scan = {
     projectDir,
+    homeDir,
     managed: loadManagedNames(projectDir, options.lock),
     skills: [],
     remaining: options.ids && new Set(options.ids),

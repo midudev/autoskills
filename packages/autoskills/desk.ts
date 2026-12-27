@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { realChild, readRegularFile } from "./files.ts";
 import { checkDrawer } from "./integrity.ts";
 import { spawn } from "node:child_process";
+import { resolveTool, windowsCommand } from "./executables.ts";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AddressInfo } from "node:net";
@@ -130,15 +131,19 @@ function readBody(req: IncomingMessage): Promise<string> {
       reject(new InvalidRequest("Request body too large", 413));
     }
     req.on("error", reject);
-    if (Number(req.headers["content-length"]) > MAX_BODY_BYTES) return tooLarge();
+    // Discard a known oversized body from the first byte. Wait for the
+    // limit before replying so a normal client can finish its last write
+    // and receive 413 instead of a connection reset.
+    const oversized = Number(req.headers["content-length"]) > MAX_BODY_BYTES;
     req.on("data", (chunk: Buffer) => {
       if (size > MAX_BODY_BYTES) return;
       size += chunk.length;
       if (size > MAX_BODY_BYTES) return tooLarge();
-      chunks.push(chunk);
+      if (!oversized) chunks.push(chunk);
     });
     req.on("end", () => {
-      if (size <= MAX_BODY_BYTES) resolveBody(Buffer.concat(chunks).toString("utf8"));
+      if (oversized || size > MAX_BODY_BYTES) return tooLarge();
+      resolveBody(Buffer.concat(chunks, size).toString("utf8"));
     });
   });
 }
@@ -371,7 +376,12 @@ export function createDeskRequestListener(opts: DeskOptions) {
           includeFiles: false,
         });
         const names = buildLibrary(skills, inventoryOpts(opts))
-          .filter((s) => s.plugin === "claude.ai" && ids.has(s.id))
+          .filter(
+            (s) =>
+              s.plugin === "claude.ai" &&
+              (s.scope === "system" || projectDir === homeDir) &&
+              ids.has(s.id),
+          )
           .map((s) => s.name);
         if (names.length !== ids.size)
           return json(res, 404, { error: "Skill not found. Reload and try again" });
@@ -454,11 +464,16 @@ export function createDeskServer(opts: DeskOptions) {
   );
 }
 
-function openBrowser(url: string): void {
+function openBrowser(url: string, projectDir: string): void {
   const platform = process.platform;
-  const command = platform === "darwin" ? "open" : platform === "win32" ? "cmd" : "xdg-open";
-  const args = platform === "win32" ? ["/c", "start", "", url] : [url];
-  const child = spawn(command, args, { detached: true, stdio: "ignore" });
+  const { file, env } =
+    platform === "darwin"
+      ? { file: "/usr/bin/open", env: process.env }
+      : platform === "win32"
+        ? { file: windowsCommand(), env: process.env }
+        : resolveTool("xdg-open", projectDir);
+  const args = platform === "win32" ? ["/d", "/c", "start", "", url] : [url];
+  const child = spawn(file, args, { detached: true, stdio: "ignore", env });
   child.on("error", () => {
     /* The URL is also printed in the terminal. */
   });
@@ -501,7 +516,7 @@ export async function startDesk(opts: DeskOptions): Promise<{
   const shouldOpen = opts.open !== false && process.env.AUTOSKILLS_UI_NO_OPEN !== "1";
   if (shouldOpen) {
     try {
-      openBrowser(url);
+      openBrowser(url, opts.projectDir);
     } catch {
       // The URL is also printed in the terminal.
     }
