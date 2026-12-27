@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, type Dirent } from "node:fs";
+import { existsSync, readdir, readdirSync, type Dirent } from "node:fs";
 import { join, resolve, isAbsolute } from "node:path";
 import { realChild, readRegularFile } from "./files.ts";
 import { homedir } from "node:os";
@@ -113,10 +113,23 @@ function entriesIn(dir: string) {
   }
 }
 
+interface FileSignals {
+  names: Set<string> | null;
+  extensions: Set<string>;
+  frontend: boolean;
+  gradle: Set<string>;
+  dotNet: Set<string>;
+  sourceFiles: string[];
+}
+
+// Both the synchronous library API and the concurrent CLI drive the same
+// traversal. Yield just the next directory to read, never the whole tree.
+type DirectoryWalk<T = void> = Generator<string, T, Dirent[] | null>;
+
 // Index only signals used by the detectors. Each directory is listed once per
 // project, and the next invocation (including a Desk refresh) sees new files.
-function projectFiles(dir: string, excluded?: Set<string>) {
-  const root = entriesIn(dir);
+function* projectFiles(dir: string, excluded: Set<string>): DirectoryWalk<FileSignals> {
+  const root = yield dir;
   const names = root && new Set(root.map((entry) => entry.name.toLowerCase()));
   const extensions = new Set<string>();
   const dotNet = new Set(DOTNET_SCAN_ROOT_FILES);
@@ -124,7 +137,13 @@ function projectFiles(dir: string, excluded?: Set<string>) {
   const sources = new Map(["src", "server", "app"].map((name) => [name, [] as string[]]));
   let frontend = false;
 
-  function visit(base: string, entries: Dirent[], depth: number, section?: string[]) {
+  function* visit(
+    base: string,
+    entries: Dirent[],
+    depth: number,
+    section?: string[],
+    signals = true,
+  ): DirectoryWalk {
     for (const entry of entries) {
       const name = entry.name;
       // Preserve source evidence order and budget even when src is listed last.
@@ -132,6 +151,7 @@ function projectFiles(dir: string, excluded?: Set<string>) {
         section.push(entry.isFile() && /\.[cm]?[jt]sx?$/.test(name) ? join(dir, base, name) : "");
       }
       if (entry.isFile()) {
+        if (!signals) continue;
         const lower = name.toLowerCase();
         const dot = lower.lastIndexOf(".");
         if (dot >= 0) extensions.add(lower.slice(dot));
@@ -142,17 +162,26 @@ function projectFiles(dir: string, excluded?: Set<string>) {
         if (depth === 1 && (lower === "build.gradle" || lower === "build.gradle.kts")) {
           gradle.add(join(base, lower));
         }
-      } else if (depth < 4 && descend(entry)) {
+      } else if (depth < 4 && entry.isDirectory() && !name.startsWith(".")) {
+        // Source hints historically include e.g. src/bin. Keep this evidence
+        // without using generated or vendored files as technology signals.
+        const childSignals = signals && !SCAN_SKIP_DIRS.has(name);
+        const hints = depth ? section : sources.get(name);
+        if (
+          !childSignals &&
+          (!hints || hints.length >= 60 || ["node_modules", "dist", "build"].includes(name))
+        )
+          continue;
         const child = join(base, name);
         const path = join(dir, child);
-        if (!excluded?.has(path)) {
-          visit(child, entriesIn(path) ?? [], depth + 1, depth ? section : sources.get(name));
+        if (!excluded.has(path)) {
+          yield* visit(child, (yield path) ?? [], depth + 1, hints, childSignals);
         }
       }
     }
   }
 
-  visit("", root ?? [], 0);
+  yield* visit("", root ?? [], 0);
   return {
     names,
     extensions,
@@ -306,29 +335,16 @@ export function getAllPackageNames(pkg: Record<string, unknown> | null): string[
   ];
 }
 
-interface DetectInDirOptions {
-  excluded?: Set<string>;
-  pkg?: Record<string, unknown> | null;
-}
-
-interface DetectInDirResult {
-  detected: Technology[];
-  isFrontendByPackages: boolean;
-  isFrontendByFiles: boolean;
-  sourceFiles: string[];
-}
-
 function detectTechnologiesInDir(
   dir: string,
-  { excluded, pkg: preloadedPkg }: DetectInDirOptions = {},
-): DetectInDirResult {
-  const pkg = preloadedPkg !== undefined ? preloadedPkg : readPackageJson(dir);
+  pkg: Record<string, unknown> | null,
+  { names, extensions, frontend, gradle, dotNet, sourceFiles }: FileSignals,
+) {
   const allDepsArray = getAllPackageNames(pkg);
   const allDepsSet = new Set(allDepsArray);
   let gemNames: string[] | undefined;
   const detected: Technology[] = [];
   const fileContentCache = new Map<string, string | null>();
-  const { names, extensions, frontend, gradle, dotNet, sourceFiles } = projectFiles(dir, excluded);
 
   function possible(file: string) {
     return !names || names.has(file.split(/[\\/]/, 1)[0].toLowerCase());
@@ -435,24 +451,72 @@ export function workspaceDirs(projectDir: string, preloaded?: PreloadedManifests
   return [...new Set(resolveWorkspaces(projectDir, preloaded))];
 }
 
-export function detectProjects(projectDir: string) {
+function planScans(projectDir: string) {
   const rootPkg = readPackageJson(projectDir);
   const workspaces = workspaceDirs(projectDir, { pkg: rootPkg });
   const excluded = new Set(workspaces);
-  return [projectDir, ...workspaces].map((dir) => {
-    const pkg = dir === projectDir ? rootPkg : readPackageJson(dir);
-    const result = detectTechnologiesInDir(dir, { pkg, excluded });
-    const detected = result.detected;
-    const combos = detectCombos(detected.map((t) => t.id));
-    return {
-      dir,
-      pkg,
-      detected,
-      combos,
-      sourceFiles: result.sourceFiles,
-      isFrontend: result.isFrontendByPackages || result.isFrontendByFiles,
-    };
-  });
+  return [projectDir, ...workspaces].map((dir) => ({
+    dir,
+    pkg: dir === projectDir ? rootPkg : readPackageJson(dir),
+    walk: projectFiles(dir, excluded),
+  }));
+}
+
+type ProjectScan = ReturnType<typeof planScans>[number];
+
+function finishScan({ dir, pkg }: ProjectScan, files: FileSignals) {
+  const result = detectTechnologiesInDir(dir, pkg, files);
+  return {
+    dir,
+    pkg,
+    detected: result.detected,
+    combos: detectCombos(result.detected.map((t) => t.id)),
+    sourceFiles: result.sourceFiles,
+    isFrontend: result.isFrontendByPackages || result.isFrontendByFiles,
+  };
+}
+
+function scanSync(scan: ProjectScan) {
+  let step = scan.walk.next();
+  while (!step.done) step = scan.walk.next(entriesIn(step.value));
+  return finishScan(scan, step.value);
+}
+
+export function detectProjects(projectDir: string) {
+  return planScans(projectDir).map(scanSync);
+}
+
+export async function detectProjectsAsync(projectDir: string) {
+  const scans = planScans(projectDir);
+  const concurrency = 16;
+  if (scans.length < concurrency) return scans.map(scanSync);
+
+  // Overlap I/O across independent workspaces but retain manifest order.
+  const results = new Array<ReturnType<typeof finishScan>>(scans.length);
+  const jobs = scans.entries();
+  async function worker() {
+    for (const [i, scan] of jobs) {
+      // One promise per workspace, even if it has thousands of directories.
+      const files = await new Promise<FileSignals>((done, reject) => {
+        function advance(
+          error: NodeJS.ErrnoException | null = null,
+          entries: Dirent[] | null = null,
+        ) {
+          try {
+            const step = scan.walk.next(error ? null : entries);
+            if (step.done) done(step.value);
+            else readdir(step.value, { withFileTypes: true }, advance);
+          } catch (error) {
+            reject(error);
+          }
+        }
+        advance();
+      });
+      results[i] = finishScan(scan, files);
+    }
+  }
+  await Promise.all(Array.from({ length: concurrency }, worker));
+  return results;
 }
 
 export function detectTechnologies(projectDir: string): DetectResult {

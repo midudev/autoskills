@@ -1,6 +1,6 @@
 import { resolve, join } from "node:path";
 import { packageDir, VERSION } from "./package-info.ts";
-import { detectAgents, workspaceDirs, AGENT_FOLDER_MAP } from "./lib.ts";
+import { detectAgents, detectProjectsAsync, workspaceDirs, AGENT_FOLDER_MAP } from "./lib.ts";
 import { contextReport, projectReport, type Candidate, type Report } from "./manager.ts";
 import { intents, type Intent } from "./recommendations.ts";
 import {
@@ -481,6 +481,7 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
   }
   const diagnostics = ["doctor", "check", "audit"].includes(command);
   const report = projectReport(projectDir, intent, {
+    projects: await detectProjectsAsync(projectDir),
     includeFiles: command === "audit" || (json && diagnostics),
   });
   const { catalog, skills } = report;

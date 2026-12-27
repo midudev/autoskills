@@ -2,12 +2,40 @@ import { describe, it } from "node:test";
 import { ok, strictEqual, deepStrictEqual } from "node:assert/strict";
 import { symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { detectProjects, detectTechnologies, resolveWorkspaces } from "../lib.ts";
+import {
+  detectProjects,
+  detectProjectsAsync,
+  detectTechnologies,
+  resolveWorkspaces,
+} from "../lib.ts";
 import { recommend } from "../recommendations.ts";
 import { useTmpDir, writePackageJson, writeFile, addWorkspace } from "./helpers.ts";
 
 describe("resolveWorkspaces", () => {
   const tmp = useTmpDir();
+
+  it("keeps manifest order and source evidence when several workspaces are scanned at once", async () => {
+    const workspaces = Array.from({ length: 19 }, (_, i) => "apps/app-" + (18 - i));
+    writePackageJson(tmp.path, { workspaces });
+    for (const [i, path] of workspaces.entries()) {
+      addWorkspace(tmp.path, path, { dependencies: { react: "19" } });
+      writeFile(tmp.path, path + "/src/bin/index.ts", 'import "react/jsx-runtime";');
+      writeFile(tmp.path, path + "/src/bin/ignored.csproj", "<Project/>");
+      if (i % 3 === 0) writeFile(tmp.path, path + "/scripts/setup.sh", "# example");
+    }
+    const result = await detectProjectsAsync(tmp.path);
+    deepStrictEqual(result, detectProjects(tmp.path));
+    deepStrictEqual(
+      result.slice(1).map((project) => project.dir),
+      workspaces.map((path) => join(tmp.path, path)),
+    );
+    deepStrictEqual(result[1].sourceFiles, [join(tmp.path, workspaces[0], "src/bin/index.ts")]);
+    ok(!result[1].detected.some((tech) => tech.id === "csharp"));
+    ok(result[1].detected.some((tech) => tech.id === "bash"));
+    ok(!result[2].detected.some((tech) => tech.id === "bash"));
+    writeFile(tmp.path, workspaces[1] + "/setup.sh", "# new");
+    ok((await detectProjectsAsync(tmp.path))[2].detected.some((tech) => tech.id === "bash"));
+  });
 
   it("returns empty array for non-monorepo project", () => {
     writePackageJson(tmp.path, { name: "single" });

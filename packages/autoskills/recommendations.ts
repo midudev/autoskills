@@ -63,8 +63,11 @@ function sourceHints(files: string[], pending: Set<string>, needBackend: boolean
   return { imports, server };
 }
 
-export function recommend(projectDir: string, intent?: Intent) {
-  const projects = detectProjects(projectDir);
+export function recommend(
+  projectDir: string,
+  intent?: Intent,
+  projects = detectProjects(projectDir),
+) {
   const items = new Map<string, Suggestion>();
   const workspaces = projects.map((project) => {
     const { dir, pkg, detected, combos, isFrontend } = project;

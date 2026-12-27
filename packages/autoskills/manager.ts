@@ -4,6 +4,7 @@ import { inspectBundle, lockedBundleHash, readLock, checkDrawer } from "./integr
 import { loadRegistry, securityCheckForEntry } from "./installer.ts";
 import { scanInstalledSkills, type InstalledSkill } from "./inventory.ts";
 import { recommend, type Intent } from "./recommendations.ts";
+import type { detectProjects } from "./lib.ts";
 
 const scripts = /\.(?:[cm]?[jt]s|py|rb|sh|bash|ps1|cmd|bat|exe|pl|php|wasm)$/i;
 
@@ -39,16 +40,22 @@ export function contextReport(inventory: InstalledSkill[]) {
   };
 }
 
+interface ReportOptions {
+  inventory?: InstalledSkill[];
+  includeFiles?: boolean;
+  projects?: ReturnType<typeof detectProjects>;
+}
+
 export function projectReport(
   projectDir: string,
   intent?: Intent,
-  { inventory, includeFiles = true }: { inventory?: InstalledSkill[]; includeFiles?: boolean } = {},
+  { inventory, includeFiles = true, projects }: ReportOptions = {},
 ) {
   const registry = loadRegistry();
   if (!registry) throw new Error("Missing skills registry");
   const hasSharedDirectory = checkDrawer(projectDir, ".agents");
   const lock = readLock(projectDir);
-  const { items, workspaces } = recommend(projectDir, intent);
+  const { items, workspaces } = recommend(projectDir, intent, projects);
   const local = inventory
     ? inventory.filter((s) => s.scope === "project")
     : scanInstalledSkills({ projectDir, homeDir: projectDir }, { lock, includeFiles }).skills;

@@ -8,7 +8,7 @@ import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AddressInfo } from "node:net";
 
-import { detectAgents } from "./lib.ts";
+import { detectAgents, detectProjectsAsync } from "./lib.ts";
 import { projectReport } from "./manager.ts";
 import { changes } from "./changes.ts";
 import { changePlugin, claudePlugins, setSyncedSkills } from "./claude-settings.ts";
@@ -165,11 +165,12 @@ function strings(value: unknown, key: string): string[] {
   return [...new Set<string>(value)];
 }
 
-function snapshot(opts: DeskOptions, compact: boolean) {
+async function snapshot(opts: DeskOptions, compact: boolean) {
   const projectDir = resolve(opts.projectDir);
+  const projects = await detectProjectsAsync(projectDir);
   checkDrawer(projectDir, ".agents");
   const inventory = scanInstalledSkills(inventoryOpts(opts), { includeFiles: !compact });
-  const report = projectReport(projectDir, undefined, { inventory: inventory.skills });
+  const report = projectReport(projectDir, undefined, { inventory: inventory.skills, projects });
   const desk = {
     projectDir,
     homeDir: inventory.homeDir,
@@ -289,7 +290,7 @@ export function createDeskRequestListener(opts: DeskOptions) {
         writing = ownsWrite = true;
       }
       if (method === "GET" && path === "/api/snapshot") {
-        json(res, 200, snapshot(opts, url.searchParams.get("view") === "desk"));
+        json(res, 200, await snapshot(opts, url.searchParams.get("view") === "desk"));
         return;
       }
 
@@ -330,9 +331,11 @@ export function createDeskRequestListener(opts: DeskOptions) {
       if (method === "POST" && path === "/api/changes") {
         const { name } = body;
         if (typeof name !== "string" || !name) throw new InvalidRequest("name required");
-        const item = projectReport(projectDir, undefined, { includeFiles: false }).skills.find(
-          (s) => s.name === name,
-        );
+        const projects = await detectProjectsAsync(projectDir);
+        const item = projectReport(projectDir, undefined, {
+          includeFiles: false,
+          projects,
+        }).skills.find((s) => s.name === name);
         if (!item || item.status !== "update")
           return json(res, 404, { error: "No update available" });
         return json(res, 200, await changes(projectDir, item));
