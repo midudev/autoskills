@@ -152,6 +152,7 @@ const DRAWER_AGENTS: Record<string, string> = {
 };
 
 const MAX_BODY_CHARS = 400_000;
+export const MAX_INSTRUCTION_BYTES = 4 * 1024 * 1024;
 const MAX_SKILL_FILES = 80;
 const MAX_PLUGIN_DEPTH = 6;
 
@@ -271,7 +272,25 @@ function listSkillFiles(skillPath: string, kind: SkillKind): string[] {
   return files.sort();
 }
 
+export function summarizeSkill(text: string) {
+  const { frontmatter, body } = parseFrontmatter(text.slice(0, MAX_BODY_CHARS));
+  const description = (frontmatter.description || "").trim();
+  return {
+    body,
+    metadata: {
+      frontmatter,
+      description,
+      tokens: {
+        description: Math.ceil(description.length / 4),
+        instructions: Math.ceil(text.length / 4),
+      },
+    },
+  };
+}
+
 interface ScanOptions {
+  /** Metadata from a full, successful inspection of this project's shared skills. */
+  verified?: ReadonlyMap<string, ReturnType<typeof summarizeSkill>["metadata"]>;
   includeFiles?: boolean | ((name: string, managed: boolean) => boolean);
   ids?: ReadonlySet<string>;
   names?: ReadonlySet<string>;
@@ -293,6 +312,7 @@ interface Scan {
   names?: ReadonlySet<string>;
   includeFiles: NonNullable<ScanOptions["includeFiles"]>;
   contents: Map<string, SkillContents>;
+  verified?: ScanOptions["verified"];
   body?: string;
 }
 
@@ -304,18 +324,9 @@ function readContents(path: string, kind: "file" | "folder", scan: Scan): SkillC
   if (!stat) return null;
   const target = stat.isSymbolicLink() ? realChild(path, file) : stat.isFile() ? file : null;
   if (!target) return null;
-  const text = readRegularFile(target, 4 * 1024 * 1024, true).toString("utf8");
-  const { frontmatter, body } = parseFrontmatter(text.slice(0, MAX_BODY_CHARS));
-  const description = (frontmatter.description || "").trim();
-  const data = {
-    contentId: skillIdForPath(target),
-    frontmatter,
-    description,
-    tokens: {
-      description: Math.ceil(description.length / 4),
-      instructions: Math.ceil(text.length / 4),
-    },
-  };
+  const text = readRegularFile(target, MAX_INSTRUCTION_BYTES, true).toString("utf8");
+  const { metadata, body } = summarizeSkill(text);
+  const data = { contentId: skillIdForPath(target), ...metadata };
   const result = { isFile: kind === "file", data };
   scan.contents.set(path, result);
   if (scan.remaining?.size === 1) scan.body = body;
@@ -429,6 +440,16 @@ function scanSkillsDir(skillsDir: string, scope: SkillScope, drawer: string, sca
     const abs = join(skillsDir, entry.name);
     const id = skillIdForPath(abs);
     if (scan.remaining && !scan.remaining.has(id)) continue;
+    if (scan.verified && scope === "project" && drawer === ".agents" && entry.isDirectory()) {
+      const metadata = scan.verified.get(entry.name);
+      if (metadata) {
+        const path = join(realDir, entry.name);
+        scan.contents.set(path, {
+          isFile: false,
+          data: { contentId: skillIdForPath(join(path, "SKILL.md")), ...metadata },
+        });
+      }
+    }
     const skill = buildSkill(abs, realDir, id, entry, scope, drawer, scan);
     if (!skill) continue;
     scan.skills.push(skill);
@@ -541,6 +562,7 @@ function scanPaths(opts: InventoryOptions, options: ScanOptions) {
     remaining: options.ids && new Set(options.ids),
     names: options.names,
     includeFiles: options.includeFiles ?? true,
+    verified: options.verified,
     contents: new Map(),
   };
   scanRoot(projectDir, "project", scan, projectDir);

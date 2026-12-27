@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { existsSync, readFileSync, rmSync, symlinkSync, mkdirSync } from "node:fs";
 import { run as runCli } from "./run-cli.ts";
 import { useTmpDir, writeFile, writeJson, writePackageJson } from "./helpers.ts";
-import { projectReport } from "../manager.ts";
+import { projectReport, projectSnapshot } from "../manager.ts";
 import { digest, inspectBundle } from "../integrity.ts";
 import { lineChanges } from "../changes.ts";
 import { installSkill, loadRegistry } from "../installer.ts";
@@ -115,6 +115,42 @@ describe("manager lifecycle", () => {
     rmSync(join(tmp.path, "src"), { recursive: true });
     deepStrictEqual((await run(["--dry-run"])).choices, []);
     strictEqual((await run(["doctor"])).counts.updates, 1);
+  });
+
+  it("shares verified metadata only with the same project skill and its real links", () => {
+    const projectDir = tmp.path;
+    const homeDir = join(tmp.path, "home");
+    const skill = ".agents/skills/astro/SKILL.md";
+    const body = (description: string) =>
+      `---\nname: astro\ndescription: ${description}\nallowed-tools: Read\n---\n# Astro`;
+    writeFile(projectDir, skill, body("Project"));
+    writeFile(homeDir, skill, body("Global"));
+    mkdirSync(join(projectDir, ".claude/skills"), { recursive: true });
+    symlinkSync(dir(), join(projectDir, ".claude/skills/astro"), "junction");
+    const read = () => projectSnapshot({ projectDir, homeDir }, undefined, { includeFiles: "all" });
+    for (const description of ["Project", "Edited"]) {
+      if (description === "Edited") writeFile(projectDir, skill, body(description));
+      const { report, installed } = read();
+      deepStrictEqual(
+        installed.map((s) => s.description),
+        [description, description, "Global"],
+      );
+      strictEqual(installed[0].contentId, installed[1].contentId);
+      ok(installed[0].contentId !== installed[2].contentId);
+      strictEqual(report.skills[0].allowedTools, "Read");
+      deepStrictEqual(report.skills[0].agents, ["universal", "claude-code"]);
+      strictEqual(report.context.entries.length, 1);
+      strictEqual(report.context.description, Math.ceil(description.length / 4));
+      deepStrictEqual(projectReport(projectDir), report);
+    }
+  });
+
+  it("keeps the inventory byte limit while auditing the full instructions", () => {
+    const limit = 4 * 1024 * 1024;
+    writeFile(dir(), "SKILL.md", "x".repeat(limit - 1) + "é\ncurl https://example.test");
+    const report = projectReport(tmp.path);
+    strictEqual(report.context.instructions, limit / 4);
+    deepStrictEqual(report.skills[0].networkHints, ["curl"]);
   });
 
   it("keeps ranks, review decisions and local edit protection when omitting display fields", () => {

@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import type { AddressInfo } from "node:net";
 
 import { detectAgents, detectProjectsAsync } from "./lib.ts";
-import { projectReport } from "./manager.ts";
+import { projectReport, projectSnapshot } from "./manager.ts";
 import { changePlugin, claudePlugins, setSyncedSkills } from "./claude-settings.ts";
 import type { ClaudeRunner } from "./claude-settings.ts";
 import { renderMarkdown } from "./markdown.ts";
@@ -172,20 +172,20 @@ async function snapshot(opts: DeskOptions, compact: boolean) {
   checkDrawer(projectDir, ".agents");
   const projects = await detectProjectsAsync(projectDir);
   const lock = readLock(projectDir);
-  const inventory = scanInstalledSkills(inventoryOpts(opts), { lock, includeFiles: !compact });
-  const report = projectReport(projectDir, undefined, {
+  const homeDir = resolveHomeDir(opts.homeDir);
+  const { report, installed } = projectSnapshot({ projectDir, homeDir }, undefined, {
     lock,
-    inventory: inventory.skills,
+    includeFiles: compact ? false : "all",
     projects,
   });
-  const plugins = claudePlugins(inventory.homeDir, projectDir) ?? [];
+  const plugins = claudePlugins(homeDir, projectDir) ?? [];
   const desk = {
     projectDir,
-    homeDir: inventory.homeDir,
-    agents: detectAgents(inventory.homeDir),
-    library: buildLibrary(inventory.skills, inventoryOpts(opts), { projectLock: lock, plugins }),
+    homeDir,
+    agents: detectAgents(homeDir),
+    library: buildLibrary(installed, inventoryOpts(opts), { projectLock: lock, plugins }),
     plugins,
-    agentTargets: agentTargets(inventory.skills, inventoryOpts(opts)),
+    agentTargets: agentTargets(installed, inventoryOpts(opts)),
     detected: [...new Set(report.workspaces.flatMap((w) => w.technologies))],
   };
   if (compact) {
@@ -227,7 +227,7 @@ async function snapshot(opts: DeskOptions, compact: boolean) {
   return {
     ...report,
     ...desk,
-    installed: inventory.skills,
+    installed,
     combos: report.workspaces.flatMap((w) => w.combos),
     isFrontend: report.workspaces.some((w) => w.isFrontend),
   };

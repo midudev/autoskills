@@ -8,7 +8,13 @@ import {
   type BundleChecks,
 } from "./integrity.ts";
 import { loadRegistry, securityCheckForEntry, type Registry } from "./registry.ts";
-import { scanInstalledSkills, type InstalledSkill } from "./inventory.ts";
+import {
+  scanInstalledSkills,
+  summarizeSkill,
+  MAX_INSTRUCTION_BYTES,
+  type InstalledSkill,
+  type InventoryOptions,
+} from "./inventory.ts";
 import { recommend, type Intent } from "./recommendations.ts";
 import type { detectProjects } from "./lib.ts";
 
@@ -55,7 +61,7 @@ export function contextReport(inventory: InstalledSkill[]) {
 
 interface ReportOptions {
   inventory?: InstalledSkill[];
-  includeFiles?: boolean;
+  includeFiles?: boolean | "all";
   /** Skip display-only fields. Every mode verifies local hashes and review status. */
   detail?: "full" | "plan" | "apply";
   projects?: ReturnType<typeof detectProjects>;
@@ -93,8 +99,13 @@ function selectCandidates(
   return { entries, selected, items, workspaces };
 }
 
-export function projectReport(
-  projectDir: string,
+export function projectReport(projectDir: string, intent?: Intent, options?: ReportOptions) {
+  return projectSnapshot({ projectDir, homeDir: projectDir }, intent, options).report;
+}
+
+/** Build the catalog and inventory from one scan. Only the project affects diagnostics. */
+export function projectSnapshot(
+  { projectDir, homeDir }: InventoryOptions,
   intent?: Intent,
   {
     inventory,
@@ -115,44 +126,20 @@ export function projectReport(
     lock,
     detail,
   });
-  const local = inventory
-    ? inventory.filter(
-        (s) => s.scope === "project" && (!selected || selected.has(basename(s.path))),
-      )
-    : selected?.size === 0
-      ? []
-      : scanInstalledSkills(
-          { projectDir, homeDir: projectDir },
-          {
-            lock,
-            names: selected,
-            // Catalog candidates already get a full tree inspection below.
-            includeFiles:
-              includeFiles &&
-              ((name, managed) => !managed && !Object.hasOwn(registry.skills, name)),
-          },
-        ).skills;
-  const placements = new Map<string, InstalledSkill[]>();
-  for (const skill of local) {
-    const name = basename(skill.path);
-    const copies = placements.get(name);
-    if (copies) copies.push(skill);
-    else placements.set(name, [skill]);
-  }
+  const verified = inventory
+    ? undefined
+    : new Map<string, ReturnType<typeof summarizeSkill>["metadata"]>();
   const shared = join(projectDir, ".agents", "skills");
   const names =
     hasSharedDirectory && entries.length
       ? new Set(readdirSync(shared).map((name) => name.toLowerCase()))
       : null;
-  const context = contextReport(local);
-  const broken = local.filter((s) => s.broken).map((s) => s.path);
   const catalog = entries.map(([name, entry]) => {
     const suggestion = items.get(name);
     const record = lock?.skills[name];
     const managed = record?.sourceType === "autoskills-registry";
     const lockedHash = lockedBundleHash(lock, name);
     const verifyPortable = managed && lock?.version === 2 && !!record.bundleHash;
-    const copies = placements.get(name) ?? [];
     let bundle: ReturnType<typeof inspectBundle> = null;
     let problem = "";
     let networkHints: string[] = [];
@@ -162,9 +149,11 @@ export function projectReport(
         bundle = inspectBundle(
           path,
           verifyPortable,
-          detail === "full"
-            ? (body) => {
-                networkHints = externalCommands(body);
+          detail === "full" || verified
+            ? (body, bytes) => {
+                if (detail === "full") networkHints = externalCommands(body);
+                if (verified && bytes <= MAX_INSTRUCTION_BYTES)
+                  verified.set(name, summarizeSkill(body).metadata);
               }
             : undefined,
         );
@@ -174,6 +163,7 @@ export function projectReport(
     } catch (err) {
       problem = (err as Error).message;
       networkHints = [];
+      verified?.delete(name);
     }
     const status =
       problem && managed
@@ -181,7 +171,7 @@ export function projectReport(
         : record && (!managed || record.source !== entry.source)
           ? "external"
           : !managed
-            ? bundle || copies.some((s) => !s.broken)
+            ? bundle
               ? "external"
               : "available"
             : !bundle
@@ -202,8 +192,6 @@ export function projectReport(
             }))
         : [];
     const security = securityCheckForEntry(name, entry);
-    const canonical = copies.find((s) => s.drawer === ".agents");
-    const allowedTools = canonical?.frontmatter["allowed-tools"];
     return {
       name,
       skill: entry.skillPath,
@@ -216,7 +204,7 @@ export function projectReport(
       lockedHash,
       registryHash: entry.bundleHash,
       localHash: bundle?.hash,
-      allowedTools,
+      allowedTools: undefined as string | undefined,
       networkHints,
       previousHash: record?.previousHash,
       changedFiles,
@@ -224,7 +212,7 @@ export function projectReport(
       scripts: detail === "full" ? entry.files.filter((f) => scripts.test(f)) : [],
       localScripts:
         detail === "full" && bundle ? Object.keys(bundle.files).filter((f) => scripts.test(f)) : [],
-      agents: [...new Set(copies.filter((s) => !s.broken).map((s) => s.agent))],
+      agents: [] as string[],
       sources: suggestion?.sources ?? [],
       workspaces: suggestion?.workspaces ?? [],
       reasons: suggestion?.reasons ?? [],
@@ -233,6 +221,39 @@ export function projectReport(
     };
   });
   const byName = new Map(catalog.map((entry) => [entry.name, entry]));
+  const installed =
+    inventory ??
+    (selected?.size === 0
+      ? []
+      : scanInstalledSkills(
+          { projectDir, homeDir },
+          {
+            lock,
+            verified,
+            names: selected,
+            // Catalog candidates already get a full tree inspection above.
+            includeFiles:
+              includeFiles === "all" ||
+              (includeFiles &&
+                ((name, managed) => !managed && !Object.hasOwn(registry.skills, name))),
+          },
+        ).skills);
+  const local =
+    homeDir === projectDir && !inventory
+      ? installed
+      : installed.filter(
+          (s) => s.scope === "project" && (!selected || selected.has(basename(s.path))),
+        );
+  const context = contextReport(local);
+  const broken = local.filter((s) => s.broken).map((s) => s.path);
+  for (const copy of local) {
+    const item = byName.get(basename(copy.path));
+    if (!item) continue;
+    if (copy.drawer === ".agents") item.allowedTools = copy.frontmatter["allowed-tools"];
+    if (copy.broken) continue;
+    if (item.status === "available") item.status = "external";
+    if (!item.agents.includes(copy.agent)) item.agents.push(copy.agent);
+  }
   const recommended = [...items.keys()].flatMap((name) => byName.get(name) ?? []);
   const skills = catalog.filter((c) => c.status !== "available");
   const unknown = Object.entries(lock?.skills ?? {})
@@ -267,7 +288,7 @@ export function projectReport(
       agent: s.agent,
       scripts: s.files.filter((f) => scripts.test(f)),
     }));
-  return {
+  const report = {
     catalog,
     recommended,
     skills,
@@ -280,6 +301,7 @@ export function projectReport(
     unmanaged,
     context,
   };
+  return { report, installed };
 }
 export type Report = ReturnType<typeof projectReport>;
 export type Candidate = Report["catalog"][number];

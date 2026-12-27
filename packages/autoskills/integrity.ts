@@ -173,7 +173,7 @@ export type BundleChecks = Map<string, { hash: string; portableHash?: string }>;
 export function inspectBundle(
   dir: string,
   includePortableHash = false,
-  onInstructions?: (body: string) => void,
+  onInstructions?: (body: string, byteLength: number) => void,
 ) {
   const files: Record<string, string> = Object.create(null);
   const paths: { file: string; path: Buffer }[] = [];
@@ -183,7 +183,7 @@ export function inspectBundle(
   function read(file: string) {
     const data = readRegularFile(join(dir, file), Math.min(MAX_FILE_BYTES, bytesLeft));
     bytesLeft -= data.length;
-    if (file === "SKILL.md" && onInstructions) onInstructions(data.toString("utf8"));
+    if (file === "SKILL.md" && onInstructions) onInstructions(data.toString("utf8"), data.length);
     return data;
   }
   function visit(base: string, depth: number) {
