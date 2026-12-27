@@ -480,8 +480,13 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
     return json ? log(JSON.stringify(context)) : contextView(log, { context });
   }
   const diagnostics = ["doctor", "check", "audit"].includes(command);
+  const direct = frozen || ["add", "remove", "restore", "update"].includes(command);
+  // Keep the complete evidence in previews and interactive choices. Diffs
+  // and explicit JSON mutations never display a recommendation or its rank.
+  const needsEvidence = !flags.has("--diff") && !(direct && json && !dry && (yes || frozen));
   const report = projectReport(projectDir, intent, {
-    projects: await detectProjectsAsync(projectDir),
+    projects: needsEvidence ? await detectProjectsAsync(projectDir) : [],
+    targets: direct ? (names.length ? new Set(names) : "locked") : undefined,
     includeFiles: command === "audit" || (json && diagnostics),
   });
   const { catalog, skills } = report;
@@ -537,6 +542,8 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
     if (!item) throw new Error("Unknown registry skill: " + name);
     return item;
   };
+  // A short name and its owner/repository path can refer to the same skill.
+  const named = () => [...new Set(names.map(lookup))];
   let choices: Candidate[];
   if (action === "search") {
     if (!query && interactive)
@@ -558,14 +565,14 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
       throw new Error("Cannot reproduce modified or external skills");
   } else if (action === "update") {
     choices = names.length
-      ? names.map(lookup)
+      ? named()
       : skills.filter(
           (s) => s.managed && ["update", "missing", "modified", "external"].includes(s.status),
         );
     if (choices.some((s) => !s.managed))
       throw new Error("Only AutoSkills-managed skills can be updated");
   } else if (action === "remove" || action === "restore" || action === "add") {
-    choices = names.map(lookup);
+    choices = named();
     if (action !== "add" && choices.some((s) => !s.managed || !s.installed))
       throw new Error(
         "Only installed AutoSkills-managed skills can be " +
@@ -732,6 +739,10 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
     verbose: verbose && !json,
     quiet: json,
     frozen,
+    reviewedPins:
+      frozen || action === "restore"
+        ? new Map(selected.map((s) => [s.name, frozen ? s.lockedHash : s.previousHash]))
+        : undefined,
     // Without an explicit --agent, an update must not bring back links the user removed.
     keepAgents: !requestedAgents.length && !frozen && action !== "add",
     restore: action === "restore",

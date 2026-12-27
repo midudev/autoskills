@@ -71,6 +71,45 @@ describe("manager lifecycle", () => {
     ok((await installSkill(skillPath, ["claude-code"], opts)).success);
     ok(existsSync(link));
   });
+
+  it("preserves workspace evidence and protects external copies in targeted plans", async () => {
+    legacy();
+    writePackageJson(tmp.path, { dependencies: { astro: "7.0.0" } });
+    writeFile(tmp.path, "src/app.ts", 'import { defineConfig } from "astro/config"');
+    writeFile(tmp.path, ".claude/skills/seo/SKILL.md", "# Local");
+    const report = await run(["doctor"]);
+    const astro = report.skills.find((s: { name: string }) => s.name === "astro");
+    const seo = report.skills.find((s: { name: string }) => s.name === "seo");
+    const plan = await run(["add", astro.skill, "astro", "--dry-run"]);
+    deepStrictEqual(plan.workspaces, report.workspaces);
+    deepStrictEqual(plan.choices, [astro]);
+    deepStrictEqual(plan.selected, ["astro"]);
+    deepStrictEqual((await run(["update", "--dry-run"])).choices, [astro]);
+    strictEqual(seo.status, "external");
+    match((await run(["add", seo.skill, "--yes"], 1)).error, /protected/);
+    const result = await run(["update", astro.skill, "astro", "--yes"]);
+    strictEqual(result.installed, 1);
+    strictEqual(result.failed, 0);
+    strictEqual(readFileSync(join(tmp.path, ".claude/skills/seo/SKILL.md"), "utf8"), "# Local");
+  });
+
+  it("refuses a frozen or restore pin that changed after review", async () => {
+    legacy();
+    const original = JSON.parse(readFileSync(lock(), "utf8"));
+    const reviewedPins = new Map([["astro", loadRegistry()!.skills.astro.bundleHash]]);
+    original.skills.astro.previousHash = original.skills.astro.computedHash;
+    writeJson(tmp.path, "skills-lock.json", original);
+    for (const mode of [{ frozen: true }, { restore: true }]) {
+      const result = await installSkill(loadRegistry()!.skills.astro.skillPath, [], {
+        projectDir: tmp.path,
+        reviewedPins,
+        ...mode,
+      });
+      ok(!result.success);
+      match(result.output, /changed since review/);
+      deepStrictEqual(JSON.parse(readFileSync(lock(), "utf8")), original);
+    }
+  });
   it("does not modify an extra file or allow a different owner", async () => {
     legacy();
     writeFile(tmp.path, ".agents/skills/astro/notes.md", "custom");

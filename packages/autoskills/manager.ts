@@ -44,21 +44,36 @@ interface ReportOptions {
   inventory?: InstalledSkill[];
   includeFiles?: boolean;
   projects?: ReturnType<typeof detectProjects>;
+  /** A direct action only needs these registry names or full skill paths. */
+  targets?: ReadonlySet<string> | "locked";
 }
 
 export function projectReport(
   projectDir: string,
   intent?: Intent,
-  { inventory, includeFiles = true, projects }: ReportOptions = {},
+  { inventory, includeFiles = true, projects, targets }: ReportOptions = {},
 ) {
   const registry = loadRegistry();
   if (!registry) throw new Error("Missing skills registry");
   const hasSharedDirectory = checkDrawer(projectDir, ".agents");
   const lock = readLock(projectDir);
   const { items, workspaces } = recommend(projectDir, intent, projects);
+  const entries = Object.entries(registry.skills).filter(
+    ([name, entry]) =>
+      !targets ||
+      (targets === "locked"
+        ? lock && Object.hasOwn(lock.skills, name)
+        : targets.has(name) || targets.has(entry.skillPath)),
+  );
+  const selected = targets ? new Set(entries.map(([name]) => name)) : undefined;
   const local = inventory
-    ? inventory.filter((s) => s.scope === "project")
-    : scanInstalledSkills({ projectDir, homeDir: projectDir }, { lock, includeFiles }).skills;
+    ? inventory.filter(
+        (s) => s.scope === "project" && (!selected || selected.has(basename(s.path))),
+      )
+    : scanInstalledSkills(
+        { projectDir, homeDir: projectDir },
+        { lock, includeFiles, names: selected },
+      ).skills;
   const placements = new Map<string, InstalledSkill[]>();
   for (const skill of local) {
     const name = basename(skill.path);
@@ -72,7 +87,7 @@ export function projectReport(
     : null;
   const context = contextReport(local);
   const broken = local.filter((s) => s.broken).map((s) => s.path);
-  const catalog = Object.entries(registry.skills).map(([name, entry]) => {
+  const catalog = entries.map(([name, entry]) => {
     const suggestion = items.get(name);
     const record = lock?.skills[name];
     const managed = record?.sourceType === "autoskills-registry";

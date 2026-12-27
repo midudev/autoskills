@@ -150,6 +150,8 @@ interface InstallOptions {
   /** Leave the agents of an installed skill as they are instead of linking `agents` again. */
   keepAgents?: boolean;
   frozen?: boolean;
+  /** Bind a frozen or restore action to the exact pin in the reviewed plan. */
+  reviewedPins?: ReadonlyMap<string, string | undefined>;
   restore?: boolean;
   quiet?: boolean;
   projectDir?: string;
@@ -355,6 +357,8 @@ export async function installSkill(
       throw new Error("Local changes protected");
     const target = opts.restore ? old?.previousHash : opts.frozen ? oldHash : entry.bundleHash;
     if (!target) throw new Error("No locked version available");
+    if (opts.reviewedPins && opts.reviewedPins.get(skillName) !== target)
+      throw new Error("Locked version changed since review. Review the plan again.");
     securityCheck =
       target === entry.bundleHash ? securityCheckForEntry(skillName, entry) : undefined;
     opts.onTrace?.("target bundle: " + target);

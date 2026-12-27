@@ -274,6 +274,7 @@ function listSkillFiles(skillPath: string, kind: SkillKind): string[] {
 interface ScanOptions {
   includeFiles?: boolean;
   ids?: ReadonlySet<string>;
+  names?: ReadonlySet<string>;
   lock?: ReturnType<typeof readLock>;
 }
 
@@ -283,6 +284,7 @@ interface Scan {
   managed: Set<string>;
   skills: InstalledSkill[];
   remaining?: Set<string>;
+  names?: ReadonlySet<string>;
   includeFiles: boolean;
   contents: Map<
     string,
@@ -407,6 +409,7 @@ function scanSkillsDir(skillsDir: string, scope: SkillScope, drawer: string, sca
   if (!realDir) return;
   for (const entry of safeReaddir(realDir)) {
     if (entry.name.startsWith(".") || SKIP_DIRS.has(entry.name)) continue;
+    if (scan.names && !scan.names.has(entry.name)) continue;
     const abs = join(skillsDir, entry.name);
     const id = skillIdForPath(abs);
     if (scan.remaining && !scan.remaining.has(id)) continue;
@@ -522,6 +525,7 @@ function scanPaths(opts: InventoryOptions, options: ScanOptions) {
     managed: loadManagedNames(projectDir, options.lock),
     skills: [],
     remaining: options.ids && new Set(options.ids),
+    names: options.names,
     includeFiles: options.includeFiles !== false,
     contents: new Map(),
   };

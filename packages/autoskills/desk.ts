@@ -331,10 +331,10 @@ export function createDeskRequestListener(opts: DeskOptions) {
       if (method === "POST" && path === "/api/changes") {
         const { name } = body;
         if (typeof name !== "string" || !name) throw new InvalidRequest("name required");
-        const projects = await detectProjectsAsync(projectDir);
         const item = projectReport(projectDir, undefined, {
           includeFiles: false,
-          projects,
+          projects: [],
+          targets: new Set([name]),
         }).skills.find((s) => s.name === name);
         if (!item || item.status !== "update")
           return json(res, 404, { error: "No update available" });
