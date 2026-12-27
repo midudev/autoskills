@@ -17,6 +17,7 @@ import {
   uninstallSkills,
 } from "../inventory.ts";
 import { contextReport } from "../manager.ts";
+import { inspectBundle } from "../integrity.ts";
 import { useTmpDir, writeFile, writeJson } from "./helpers.ts";
 
 function writeSkill(
@@ -477,5 +478,24 @@ describe("library", () => {
     setSkillAgent(id, ".claude", true, opts);
     match(uninstallSkills([id], opts).errors[0].error, /Local changes/);
     equal(library()[0].placements.length, 2);
+  });
+
+  it("checks all agent copies before uninstalling a managed skill", () => {
+    const { projectDir, opts, library } = setup();
+    const original = writeSkill(projectDir, ".agents/skills", "seo");
+    const copy = writeSkill(projectDir, ".cursor/skills", "seo", "Local edit");
+    const pin = { sourceType: "autoskills-registry", computedHash: inspectBundle(original)!.hash };
+    const lock = { version: 1, skills: { seo: pin } };
+    writeJson(projectDir, "skills-lock.json", lock);
+    const [{ id }] = library();
+    setSkillAgent(id, ".claude", true, opts);
+    match(uninstallSkills([id], opts).errors[0].error, /Local changes/);
+    deepStrictEqual(JSON.parse(readFileSync(join(projectDir, "skills-lock.json"), "utf8")), lock);
+    equal(library()[0].placements.length, 3);
+    ok(existsSync(original));
+    match(readFileSync(join(copy, "SKILL.md"), "utf8"), /Local edit/);
+    writeFile(copy, "SKILL.md", readFileSync(join(original, "SKILL.md"), "utf8"));
+    deepStrictEqual(uninstallSkills([id], opts), { removed: [id], errors: [] });
+    equal(library().length, 0);
   });
 });

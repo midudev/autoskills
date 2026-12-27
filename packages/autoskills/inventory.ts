@@ -4,6 +4,9 @@ import {
   type Dirent,
   readdirSync,
   readlinkSync,
+  renameSync,
+  mkdtempSync,
+  rmdirSync,
   rmSync,
   statSync,
   realpathSync,
@@ -812,6 +815,21 @@ export function uninstallSkills(ids: string[], opts: InventoryOptions): RemoveRe
       const skill = library.get(id);
       if (!skill) throw new Error("Skill not found. Reload and try again");
       if (skill.plugin) throw new Error("Managed by " + skill.plugin);
+      // Copies made on machines without link privileges can be edited
+      // independently. Check every copy before removing the shared original.
+      if (byId.get(id)?.managed) {
+        const copies = skill.placements.filter(
+          (p) => p.drawer !== ".agents" && p.kind !== "symlink",
+        );
+        if (copies.length) {
+          const hash = lockedBundleHash(readLock(opts.projectDir), skill.folder);
+          for (const copy of copies) {
+            checkDrawer(opts.projectDir, copy.drawer);
+            if (!hash || copy.kind !== "folder" || inspectBundle(copy.path)?.hash !== hash)
+              throw new Error("Local changes protected: " + copy.path);
+          }
+        }
+      }
       // The first removal may also unlink the other placements. Recheck
       // each remaining entry on disk before removing it.
       for (const placement of skill.placements) {
@@ -958,15 +976,27 @@ function removePlacement(
     )
       throw new Error("Local changes protected");
   }
-  if (stat.isDirectory()) rmSync(skill.path, { recursive: true });
-  else unlinkSync(skill.path);
-  if (canonical) {
-    removeProjectAgentLinks(root, name, skill.path, hash);
-    if (lock && record) {
+  if (lock && Object.hasOwn(lock.skills, name)) {
+    // Keep a recoverable original until the lockfile replacement succeeds.
+    const temp = mkdtempSync(join(dirname(skill.path), ".autoskills-"));
+    const backup = join(temp, "original");
+    try {
+      renameSync(skill.path, backup);
       delete lock.skills[name];
       saveLock(root, lock);
+    } catch (error) {
+      if (lstatSync(backup, { throwIfNoEntry: false })) {
+        if (lstatSync(skill.path, { throwIfNoEntry: false }))
+          throw new Error("Skill changed during removal. Original retained at " + backup);
+        renameSync(backup, skill.path);
+      }
+      rmdirSync(temp);
+      throw error;
     }
-  }
+    rmSync(temp, { recursive: true });
+  } else if (stat.isDirectory()) rmSync(skill.path, { recursive: true });
+  else unlinkSync(skill.path);
+  if (canonical) removeProjectAgentLinks(root, name, skill.path, hash);
 }
 
 export function removeInstalledSkills(
