@@ -9,11 +9,15 @@ const { command, primary } = Astro.props;
   <span aria-hidden="true">$</span>
   <code>{command}</code>
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
-    <g class="copy"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h1"/></g>
-    <path class="check" d="m4 12 5 5L20 6"/>
+    {primary && <defs>
+      <g id="copy-icon"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h1"/></g>
+      <path id="copied-icon" d="m4 12 5 5L20 6"/>
+    </defs>}
+    <use class="copy" href="#copy-icon" />
+    <use class="check" href="#copied-icon" />
   </svg>
 </button>
-<style>
+<style is:global>
   .command {
     display: inline-flex;
     align-items: center;
@@ -38,15 +42,15 @@ const { command, primary } = Astro.props;
     flex: none;
     width: 14px;
   }
-  .check,
-  .copied .copy {
+  .command .check,
+  .command.copied .copy {
     display: none;
   }
-  .copied .check {
+  .command.copied .check {
     display: block;
     stroke: #34d399;
   }
-  .primary {
+  .command.primary {
     background: #0e1b1e;
     border: 1px solid #26505a;
     border-radius: 6px;
@@ -55,23 +59,23 @@ const { command, primary } = Astro.props;
     color: #f4f4f5;
     font-size: 14px;
   }
-  .primary span,
-  .primary svg {
+  .command.primary span,
+  .command.primary svg {
     color: var(--cyan);
   }
-  .primary svg {
+  .command.primary svg {
     margin-left: 28px;
   }
-  .primary:hover {
+  .command.primary:hover {
     background: #102629;
     border-color: var(--cyan);
   }
   @media (max-width: 560px) {
-    .primary {
+    .command.primary {
       width: 100%;
       max-width: 380px;
     }
-    .primary svg {
+    .command.primary svg {
       margin-left: auto;
     }
     .command {
@@ -79,7 +83,7 @@ const { command, primary } = Astro.props;
     }
   }
   @media (max-width: 380px) {
-    .primary {
+    .command.primary {
       font-size: 13px;
       padding: 10px 12px;
     }
