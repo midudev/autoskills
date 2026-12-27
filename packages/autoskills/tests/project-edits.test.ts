@@ -14,6 +14,26 @@ describe("project edits", () => {
     computedHash: "1".repeat(64),
   };
 
+  it("discards interrupted staging without publishing or touching another operation", () => {
+    const batch = new ProjectEdits(tmp.path);
+    const skills = join(tmp.path, ".agents/skills");
+    writeFile(skills, ".autoskills-another/new/SKILL.md", "leave alone");
+    writeFile(skills, "first/SKILL.md", "original");
+    const lock = { version: 1, skills: { first: pin } };
+    writeJson(tmp.path, "skills-lock.json", lock);
+    for (const name of ["first", "second"])
+      batch.stage(
+        name,
+        () => pin,
+        (temp) => writeFile(temp, "new/SKILL.md", "new"),
+      );
+    batch.discard();
+    strictEqual(batch.commit().size, 0);
+    deepStrictEqual(readdirSync(skills).sort(), [".autoskills-another", "first"]);
+    strictEqual(readFileSync(join(skills, "first/SKILL.md"), "utf8"), "original");
+    deepStrictEqual(readLock(tmp.path), lock);
+  });
+
   it("preserves unrelated lock entries added during publication", () => {
     const batch = new ProjectEdits(tmp.path);
     batch.stage("first", () => {

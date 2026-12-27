@@ -82,6 +82,25 @@ export class ProjectEdits {
       throw new Error("Skill changed during installation or removal: " + name);
   }
 
+  /** Discard unpublished stages. Recovery backups always stay on disk. */
+  discard(errors = new Map<string, string>()) {
+    for (const edit of this.edits.values()) {
+      if (edit.keep) continue;
+      try {
+        this.clean(edit);
+      } catch (error) {
+        errors.set(
+          edit.name,
+          (errors.get(edit.name) ?? "Could not clean staging directory") +
+            ": " +
+            (error as Error).message,
+        );
+      }
+    }
+    this.edits.clear();
+    this.initial = undefined;
+  }
+
   commit() {
     const errors = new Map<string, string>();
     if (!this.edits.size) return errors;
@@ -124,21 +143,7 @@ export class ProjectEdits {
     } catch (error) {
       for (const edit of this.edits.values()) if (!errors.has(edit.name)) rollback(edit, error);
     } finally {
-      for (const edit of this.edits.values()) {
-        if (edit.keep) continue;
-        try {
-          this.clean(edit);
-        } catch (error) {
-          errors.set(
-            edit.name,
-            (errors.get(edit.name) ?? "Could not clean staging directory") +
-              ": " +
-              (error as Error).message,
-          );
-        }
-      }
-      this.edits.clear();
-      this.initial = undefined;
+      this.discard(errors);
     }
     return errors;
   }

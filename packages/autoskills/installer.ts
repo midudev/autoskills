@@ -301,8 +301,9 @@ async function prepareSkill(
           throw new Error("Skill changed during installation");
         if (replace) {
           if (current) {
-            rememberBundle(skillName, current.hash, canonicalDir);
-            backUp(canonicalDir, join(temp, "old"), undo);
+            const original = join(temp, "old");
+            backUp(canonicalDir, original, undo);
+            rememberBundle(skillName, current.hash, original);
           }
           renameSync(staged, canonicalDir);
           undo.push(() => undoPublishedDirectory(canonicalDir, target));
@@ -442,7 +443,20 @@ async function installBatch(
   }
   // Serialize verbose traces. Quiet and interactive installs share six workers.
   const count = Math.min(opts.verbose ? 1 : 6, sorted.length);
-  await Promise.all(Array.from({ length: count }, worker));
+  // Ctrl+C can arrive after one worker staged files while others still wait
+  // for the network. Only discard private stages, never an in-flight backup.
+  const discard = () => batch.discard();
+  process.once("exit", discard);
+  try {
+    const workers = await Promise.allSettled(Array.from({ length: count }, worker));
+    const failed = workers.find((result) => result.status === "rejected");
+    if (failed) {
+      discard();
+      throw failed.reason;
+    }
+  } finally {
+    process.off("exit", discard);
+  }
 
   const failures = batch.commit();
   const errors: InstallAllResult["errors"] = [];
