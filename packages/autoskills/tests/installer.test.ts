@@ -25,6 +25,7 @@ import {
   _setRegistryDir,
 } from "../installer.ts";
 import type { RegistryEntry } from "../installer.ts";
+import { readRegistryManifest } from "../registry.ts";
 import { useTmpDir, writeFile, writeJson } from "./helpers.ts";
 import { buildRegistry, sha256 } from "./registry-fixture.ts";
 import { MIN_PACK_FILES, packBundle, unpackBundle } from "../bundles.ts";
@@ -76,6 +77,28 @@ describe("agentFolderFor", () => {
 
 describe("verifyRegistryEntry", () => {
   const tmp = useTmpDir();
+
+  it("validates catalog metadata before using it in reports or recording a commit", () => {
+    const registry = buildRegistry(tmp.path, [
+      { name: "test", source: "owner/repo", files: { "SKILL.md": "# Test" } },
+    ]);
+    const read = () => readRegistryManifest(join(tmp.path, "index.json"));
+    equal(read().skills.test.commitSha, registry.skills.test.commitSha);
+    for (const fields of [
+      { commitSha: 42 },
+      { commitSha: "invalid" },
+      { files: [null] },
+      { sha256: [] },
+    ]) {
+      writeJson(tmp.path, "index.json", {
+        ...registry,
+        skills: { test: { ...registry.skills.test, ...fields } },
+      });
+      throws(read, /Invalid registry metadata/);
+    }
+    writeJson(tmp.path, "index.json", { ...registry, version: 99 });
+    throws(read, /Invalid registry/);
+  });
 
   it("returns ok when hashes match", () => {
     const regDir = join(tmp.path, "registry");
@@ -442,7 +465,7 @@ describe("verified bundles", () => {
     }
     let fetched = false;
     for (const bundleHash of ["../other", "0".repeat(64)]) {
-      writeJson(registry, "index.json", { skills: { test: { ...entry, bundleHash } } });
+      writeJson(registry, "index.json", { version: 1, skills: { test: { ...entry, bundleHash } } });
       _setRegistryDir(registry);
       const result = await installSkill(entry.skillPath, [], {
         projectDir,

@@ -223,11 +223,7 @@ async function prepareSkill(
   if (!skillName) return fail(`invalid skill path: ${skillPath}`);
 
   const registry = loadRegistry();
-  if (!registry) {
-    return fail(
-      `skills-registry index not found. Run 'bun run sync:skills' in the autoskills package.`,
-    );
-  }
+  if (!registry) return fail("Missing or invalid skills registry");
 
   const entry = Object.hasOwn(registry.skills, skillName) ? registry.skills[skillName] : null;
   if (!entry || entry.skillPath !== skillPath)

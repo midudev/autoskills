@@ -29,7 +29,7 @@ export function buildRegistry(dir: string, skills: FakeSkill[]): Registry {
     manifest.skills[skill.name] = {
       source: skill.source,
       skillPath: `${skill.source}/${skill.name}`,
-      commitSha: "deadbeef",
+      commitSha: "deadbeef".repeat(5),
       files,
       sha256: hashes,
       bundleHash: sha256(

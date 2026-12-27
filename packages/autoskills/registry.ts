@@ -33,7 +33,7 @@ export interface RegistryEntry {
 }
 
 export interface Registry {
-  version: number;
+  version: 1;
   generatedAt: string;
   reviewer: { model: string; promptVersion: string };
   skills: Record<string, RegistryEntry>;
@@ -46,22 +46,41 @@ export function getRegistryDir(): string {
   return _cachedRegistryDir ?? join(packageDir, "skills-registry");
 }
 
+// The bundled catalog has its own schema, independent of skills-lock.json.
+// Validate the fields used for display and provenance here. Installations
+// still validate every path and digest before using a bundle.
+export function readRegistryManifest(path: string): Registry {
+  const body: Registry = JSON.parse(readRegularFile(path, 32 * 1024 * 1024).toString("utf8"));
+  if (
+    body?.version !== 1 ||
+    !body.skills ||
+    typeof body.skills !== "object" ||
+    Array.isArray(body.skills)
+  )
+    throw new Error("Invalid registry");
+  for (const [name, entry] of Object.entries(body.skills)) {
+    checkEntry(name, entry);
+    if (
+      typeof entry.commitSha !== "string" ||
+      !/^[0-9a-f]{40}$/i.test(entry.commitSha) ||
+      !entry.sha256 ||
+      typeof entry.sha256 !== "object" ||
+      Array.isArray(entry.sha256) ||
+      entry.files.some((file) => typeof file !== "string")
+    )
+      throw new Error("Invalid registry metadata for " + name);
+  }
+  return body;
+}
+
 export function loadRegistry(): Registry | null {
   if (_cachedRegistry !== undefined) return _cachedRegistry;
-  const manifestPath = join(getRegistryDir(), "index.json");
   try {
-    const body = JSON.parse(
-      readRegularFile(manifestPath, 32 * 1024 * 1024).toString("utf8"),
-    ) as Registry;
-    if (!body?.skills || typeof body.skills !== "object" || Array.isArray(body.skills))
-      throw new Error("Invalid registry");
-    for (const [name, entry] of Object.entries(body.skills)) checkEntry(name, entry);
-    _cachedRegistry = body;
-    return body;
+    _cachedRegistry = readRegistryManifest(join(getRegistryDir(), "index.json"));
   } catch {
     _cachedRegistry = null;
-    return null;
   }
+  return _cachedRegistry;
 }
 
 /** @internal — exported for testing only */

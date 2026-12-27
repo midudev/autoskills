@@ -118,7 +118,7 @@ export function projectSnapshot(
   }: ReportOptions = {},
 ) {
   const registry = loadRegistry();
-  if (!registry) throw new Error("Missing skills registry");
+  if (!registry) throw new Error("Missing or invalid skills registry");
   const hasSharedDirectory = checkDrawer(projectDir, ".agents");
   const { entries, selected, items, workspaces } = selectCandidates(registry, projectDir, intent, {
     targets,
