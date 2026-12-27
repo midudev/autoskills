@@ -121,8 +121,19 @@ describe("desk server", () => {
       open: false,
     });
     const url = await listen(server);
+    const link = new URL(server.deskUrl());
+    equal(link.origin, url);
+    const token = new URLSearchParams(link.hash.slice(1)).get("session")!;
+    match(token, /^[\w-]{43}$/);
     return {
       url,
+      token,
+      request(path: string, opts: Parameters<typeof httpJson>[1] = {}) {
+        return httpJson(url + path, {
+          ...opts,
+          headers: { Authorization: "Bearer " + token, ...opts.headers },
+        });
+      },
       close: () =>
         new Promise<void>((resolve, reject) => {
           server.close((err) => (err ? reject(err) : resolve()));
@@ -149,7 +160,7 @@ describe("desk server", () => {
       match(page.headers["content-security-policy"]!, /script-src 'self'/);
       equal(page.headers["referrer-policy"], "no-referrer");
 
-      const snap = await httpJson(`${desk.url}/api/snapshot`);
+      const snap = await desk.request(`/api/snapshot`);
       equal(snap.status, 200);
       const data = JSON.parse(snap.body);
       equal(data.projectDir, project);
@@ -157,7 +168,7 @@ describe("desk server", () => {
       ok(Array.isArray(data.recommended));
       equal(snap.headers["cross-origin-resource-policy"], "same-origin");
       equal(snap.headers["cache-control"], "no-store");
-      const compact = await httpJson(desk.url + "/api/snapshot?view=desk");
+      const compact = await desk.request("/api/snapshot?view=desk");
       const view = JSON.parse(compact.body);
       ok(compact.body.length < snap.body.length);
       ok(!("installed" in view));
@@ -174,11 +185,49 @@ describe("desk server", () => {
       const skill = data.installed.find((item: { name: string }) => item.name === "desk-skill");
       equal(skill.tokens.description, 5);
       equal(skill.tokens.instructions, data.context.instructions);
-      const detail = await httpJson(`${desk.url}/api/skills/${skill.id}`);
+      const detail = await desk.request(`/api/skills/${skill.id}`);
       equal(detail.status, 200);
       match(JSON.parse(detail.body).body, /Hello/);
     } finally {
       await desk.close();
+    }
+  });
+
+  it("keeps every desk session private, including reads and changes", async () => {
+    const skill = join(tmp.path, ".agents/skills/sample");
+    writeFile(skill, "SKILL.md", "local instructions");
+    const desk = await startDesk(tmp.path, tmp.path);
+    const other = await startDesk(tmp.path, tmp.path);
+    try {
+      ok(desk.token !== other.token);
+      for (const path of ["/", "/desk.js"]) {
+        const page = await httpJson(desk.url + path);
+        equal(page.status, 200);
+        ok(!page.body.includes(desk.token));
+      }
+      const id = skillIdForPath(skill);
+      for (const path of [
+        "/api/snapshot",
+        "/api/skills/" + id,
+        "/api/skills/" + id + "/file?path=SKILL.md",
+      ]) {
+        const result = await httpJson(desk.url + path);
+        equal(result.status, 401);
+        ok(!result.body.includes(desk.token));
+        ok(!result.body.includes("local instructions"));
+        equal(
+          (await desk.request(path, { headers: { Authorization: "Bearer " + other.token } }))
+            .status,
+          401,
+        );
+      }
+      const post = { method: "POST", body: { ids: [id] } };
+      equal((await httpJson(desk.url + "/api/remove?session=" + desk.token, post)).status, 401);
+      equal((await httpJson(desk.url + "/api/remove", { method: "POST", raw: "{" })).status, 401);
+      ok(existsSync(skill));
+      equal((await desk.request("/api/snapshot")).status, 200);
+    } finally {
+      await Promise.all([desk.close(), other.close()]);
     }
   });
 
@@ -189,28 +238,31 @@ describe("desk server", () => {
     mkdirSync(home, { recursive: true });
     const desk = await startDesk(project, home);
     try {
-      const res = await httpJson(`${desk.url}/api/snapshot`, { host: "example.com" });
+      const res = await desk.request(`/api/snapshot`, { host: "example.com" });
       equal(res.status, 403);
-      const url = desk.url + "/api/snapshot";
+      const path = "/api/snapshot";
       for (const host of [
         "localhost:invalid",
         "localhost:100000",
         "127.0.0.1:42",
         "localhost:1:2",
       ]) {
-        equal((await httpJson(url, { host })).status, 403);
+        equal((await desk.request(path, { host })).status, 403);
       }
-      equal((await httpJson(url, { host: "[::1]:" + new URL(url).port })).status, 200);
+      equal((await desk.request(path, { host: "[::1]:" + new URL(desk.url).port })).status, 200);
       for (const headers of [
         { Origin: "https://example.test" },
         { "Sec-Fetch-Site": "cross-site" },
         { "Sec-Fetch-Site": "same-site", "Sec-Fetch-Dest": "document" },
       ]) {
-        equal((await httpJson(url, { headers })).status, 403);
+        equal((await desk.request(path, { headers })).status, 403);
       }
       equal(
-        (await httpJson(url, { headers: { Origin: desk.url, "Sec-Fetch-Site": "same-origin" } }))
-          .status,
+        (
+          await desk.request(path, {
+            headers: { Origin: desk.url, "Sec-Fetch-Site": "same-origin" },
+          })
+        ).status,
         200,
       );
     } finally {
@@ -224,14 +276,15 @@ describe("desk server", () => {
     writeFile(dir, "SKILL.md", "keep");
     const desk = await startDesk(project, join(tmp.path, "home"));
     try {
-      const url = desk.url + "/api/remove";
+      const path = "/api/remove";
       const id = skillIdForPath(dir);
       const method = "POST";
       for (const raw of ["null", "[]", "{", JSON.stringify({ ids: [id, 1] })]) {
-        equal((await httpJson(url, { method, raw })).status, 400);
+        equal((await desk.request(path, { method, raw })).status, 400);
       }
       equal(
-        (await httpJson(url, { method, body: { ids: [id], note: "x".repeat(1_000_000) } })).status,
+        (await desk.request(path, { method, body: { ids: [id], note: "x".repeat(1_000_000) } }))
+          .status,
         413,
       );
       for (const headers of [
@@ -239,7 +292,7 @@ describe("desk server", () => {
         { "Sec-Fetch-Site": "same-site" },
         { "Content-Type": "text/plain" },
       ]) {
-        equal((await httpJson(url, { method, body: { ids: [id] }, headers })).status, 403);
+        equal((await desk.request(path, { method, body: { ids: [id] }, headers })).status, 403);
       }
       ok(existsSync(dir));
       equal((await httpJson(desk.url + "/")).status, 200);
@@ -280,14 +333,14 @@ describe("desk server", () => {
     for (const link of [local, global, repaired, replaced]) symlinkSync(link + "-target", link);
     const desk = await startDesk(project, home);
     try {
-      const snap = await httpJson(`${desk.url}/api/snapshot`);
+      const snap = await desk.request(`/api/snapshot`);
       const { installed } = JSON.parse(snap.body);
       equal(installed.filter((item: { broken: boolean }) => item.broken).length, 5);
       const ids = [local, global, repaired, replaced].map(skillIdForPath);
       writeFile(repaired + "-target", "SKILL.md", "# Restored");
       unlinkSync(replaced);
       writeFile(replaced, "SKILL.md", "# Replacement");
-      const res = await httpJson(`${desk.url}/api/clean-broken-links`, {
+      const res = await desk.request(`/api/clean-broken-links`, {
         method: "POST",
         body: { ids },
       });
@@ -318,7 +371,7 @@ describe("desk server", () => {
 
     const desk = await startDesk(project, home);
     try {
-      const res = await httpJson(`${desk.url}/api/remove`, { method: "POST", body: { ids: [id] } });
+      const res = await desk.request(`/api/remove`, { method: "POST", body: { ids: [id] } });
       equal(res.status, 200);
       equal(JSON.parse(res.body).removed[0], id);
       equal(existsSync(skillDir), false);
@@ -335,7 +388,7 @@ describe("desk server", () => {
     const desk = await startDesk(project, home);
     try {
       const post = (root: string) =>
-        httpJson(desk.url + "/api/synced", {
+        desk.request("/api/synced", {
           method: "POST",
           body: { ids: [skillIdForPath(join(root, folder))], enabled: false },
         });
@@ -356,9 +409,9 @@ describe("desk server", () => {
     writeFile(dir, "SKILL.md", "---\nname: seo\n---\n");
     const link = join(project, ".claude/skills/seo");
     const desk = await startDesk(project, home);
-    const post = (body: unknown) => httpJson(`${desk.url}/api/agents`, { method: "POST", body });
+    const post = (body: unknown) => desk.request(`/api/agents`, { method: "POST", body });
     try {
-      const { library } = JSON.parse((await httpJson(`${desk.url}/api/snapshot`)).body);
+      const { library } = JSON.parse((await desk.request(`/api/snapshot`)).body);
       const [{ id }] = library;
       equal((await post({ id, drawer: ".claude", enabled: true })).status, 200);
       ok(lstatSync(link).isSymbolicLink());
@@ -383,7 +436,7 @@ describe("desk server", () => {
 
     const desk = await startDesk(project, home);
     try {
-      const res = await httpJson(`${desk.url}/api/install`, {
+      const res = await desk.request(`/api/install`, {
         method: "POST",
         body: { skills: ["owner/repo/desk-install"], agents: ["universal"] },
       });
@@ -403,7 +456,7 @@ describe("desk server", () => {
     const entry = loadRegistry()!.skills.example;
     const desk = await startDesk(tmp.path, tmp.path);
     const install = (acceptedReviews?: string[]) =>
-      httpJson(`${desk.url}/api/install`, {
+      desk.request(`/api/install`, {
         method: "POST",
         body: { skills: [entry.skillPath], agents: ["universal"], acceptedReviews },
       });

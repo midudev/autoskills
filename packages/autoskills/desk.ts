@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { realChild, readRegularFile } from "./files.ts";
 import { checkDrawer } from "./integrity.ts";
@@ -237,7 +238,8 @@ function serveStatic(studioDir: string, urlPath: string, res: ServerResponse): v
     const data = readRegularFile(path, 4 * 1024 * 1024);
     res.writeHead(200, {
       "Content-Type": type,
-      "Cache-Control": rel === "index.html" ? "no-store" : "private, max-age=60",
+      "Cache-Control":
+        rel === "index.html" || rel === "desk.js" ? "no-store" : "private, max-age=60",
     });
     res.end(data);
   } catch {
@@ -245,9 +247,10 @@ function serveStatic(studioDir: string, urlPath: string, res: ServerResponse): v
   }
 }
 
-export function createDeskRequestListener(opts: DeskOptions) {
+function createDeskRequestListener(opts: DeskOptions, token: string) {
   const studioDir = opts.studioDir || resolveStudioDir();
   const projectDir = resolve(opts.projectDir);
+  const expected = Buffer.from("Bearer " + token);
 
   let writing = false;
   return async function listener(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -282,6 +285,16 @@ export function createDeskRequestListener(opts: DeskOptions) {
           req.headers["sec-fetch-dest"] !== "document")
       )
         return json(res, 403, { error: "Use the local desk to manage skills" });
+
+      // Loopback alone cannot identify the browser launched by the CLI.
+      // Check the session before reading a body, scanning a project or writing.
+      if (path.startsWith("/api/")) {
+        const auth = Buffer.from(req.headers.authorization ?? "");
+        if (auth.length !== expected.length || !timingSafeEqual(auth, expected)) {
+          req.resume();
+          return json(res, 401, { error: "Open the full dashboard link from your terminal." });
+        }
+      }
 
       const body = method === "POST" ? await parseJsonBody(req) : {};
       if (method === "POST" && path !== "/api/changes") {
@@ -461,10 +474,18 @@ export function createDeskRequestListener(opts: DeskOptions) {
 }
 
 export function createDeskServer(opts: DeskOptions) {
-  return createServer(
+  const token = randomBytes(32).toString("base64url");
+  const server = createServer(
     { headersTimeout: 10000, requestTimeout: 15000, maxHeaderSize: 16384 },
-    createDeskRequestListener(opts),
+    createDeskRequestListener(opts, token),
   );
+  // The fragment never enters the HTTP request or the static page.
+  return Object.assign(server, {
+    deskUrl() {
+      const { port } = server.address() as AddressInfo;
+      return `http://127.0.0.1:${port}/#session=${token}`;
+    },
+  });
 }
 
 function openBrowser(url: string, projectDir: string): void {
@@ -515,7 +536,7 @@ export async function startDesk(opts: DeskOptions): Promise<{
     }
   }
 
-  const url = `http://127.0.0.1:${port}`;
+  const url = server.deskUrl();
   const shouldOpen = opts.open !== false && process.env.AUTOSKILLS_UI_NO_OPEN !== "1";
   if (shouldOpen) {
     try {

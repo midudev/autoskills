@@ -41,15 +41,37 @@ function setStatus(message, sticky = false) {
   if (message && !sticky) statusTimer = setTimeout(() => setStatus(""), 7000);
 }
 
+// Keep the session in this tab across refreshes, out of copyable links and
+// persistent storage. A new dashboard process always creates a fresh token.
+function deskSession() {
+  const token = new URLSearchParams(location.hash.slice(1)).get("session");
+  if (token && /^[\w-]{43}$/.test(token)) {
+    history.replaceState({ token }, "", location.pathname);
+    return token;
+  }
+  return history.state?.token;
+}
+
+const session = deskSession();
+window.addEventListener("hashchange", () => {
+  // Pasting the full CLI link into an already open tab only changes the
+  // fragment. In-page links such as #list should retain the current session.
+  if (location.hash.startsWith("#session=")) location.reload();
+  else if (session) history.replaceState({ token: session }, "");
+});
+
 async function api(path, body) {
-  const res = await fetch(
-    path,
-    body && {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    },
-  );
+  if (!session) throw new Error("Open the full dashboard link from your terminal.");
+  const headers = { Authorization: "Bearer " + session };
+  if (body) headers["Content-Type"] = "application/json";
+  const res = await fetch(path, {
+    method: body ? "POST" : "GET",
+    headers,
+    body: body && JSON.stringify(body),
+    mode: "same-origin",
+    redirect: "error",
+    credentials: "omit",
+  });
   const result = await res.json();
   if (!res.ok) throw new Error(result.error || "Request failed");
   return result;

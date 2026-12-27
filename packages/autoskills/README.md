@@ -56,7 +56,7 @@ npx autoskills context
 - **Audit** compares local files to the lock and shows registry reviews, script files, declared tools and possible external commands. Its checks are heuristic. Review instructions before trusting them.
 - **Context** estimates description and full instruction tokens separately, assuming four characters per token. Links to the same target count once. Actual usage depends on the agent.
 
-The dashboard listens on `127.0.0.1`. Open the URL printed in your terminal. It checks the host and browser origin, requires JSON for changes and applies one change at a time. Anyone with local access to that port can interact with the dashboard. Avoid forwarding it to other machines. Plugin changes require a Claude Code executable on your PATH outside the project.
+The dashboard listens on `127.0.0.1`. Open the full link printed in your terminal. It contains a private session key that changes on each launch. Keep the link private and avoid forwarding the port. The dashboard checks the key, host and browser origin, requires JSON for changes and applies one change at a time. Plugin changes require a Claude Code executable on your PATH outside the project.
 
 ## Update, restore or remove
 
