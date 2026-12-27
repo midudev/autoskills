@@ -36,20 +36,31 @@ export interface Suggestion {
 }
 
 // Bounded, read-only evidence. Never import or execute the project's code.
-function sourceHints(files: string[]) {
+function sourceHints(files: string[], pending: Set<string>, needBackend: boolean) {
   const imports = new Set<string>();
+  let server = false;
   for (const path of files) {
+    // Nothing else in the source can change a recommendation once all
+    // relevant dependencies and the optional server signal have been found.
+    if (!pending.size && (!needBackend || server)) break;
     try {
       const text = readRegularFile(path, 127999).toString("utf8");
       for (const m of text.matchAll(
         /(?:\bfrom\s+|\b(?:require|import)\s*\(\s*|\bimport\s+)["']([^"']+)["']/g,
-      ))
-        imports.add(m[1]);
+      )) {
+        const specifier = m[1];
+        if (needBackend && /^(node:)?(http|https|http2|net)$/.test(specifier)) server = true;
+        if (pending.size) {
+          const dep = specifier.split("/", specifier.startsWith("@") ? 2 : 1).join("/");
+          if (pending.delete(dep)) imports.add(dep);
+        }
+        if (!pending.size && (!needBackend || server)) break;
+      }
     } catch {
       /* unreadable or oversized source is not evidence */
     }
   }
-  return imports;
+  return { imports, server };
 }
 
 export function recommend(projectDir: string, intent?: Intent) {
@@ -74,15 +85,29 @@ export function recommend(projectDir: string, intent?: Intent) {
     const scripts = Object.values(pkg?.scripts ?? {})
       .filter((value) => typeof value === "string")
       .join(" ");
-    const imports = sourceHints(project.sourceFiles);
+    const pending = new Set<string>();
+    const evidence = new Map(
+      detected.map((tech) => {
+        const dep = tech.detect.packages?.find((name) => deps.has(name));
+        if (dep) pending.add(dep);
+        const config = dep
+          ? undefined
+          : tech.detect.configFiles?.find((f) => existsSync(join(dir, f)));
+        return [tech, { dep, config }] as const;
+      }),
+    );
     const cf =
       deps.has("cf") ||
       existsSync(join(dir, "cloudflare.config.ts")) ||
       /\bcf\s+deploy\b/.test(scripts);
     const backend =
       detected.some((t) => ["express", "nestjs", "hono", "fastify", "elysia"].includes(t.id)) ||
-      [...imports].some((i) => /^(node:)?(http|https|http2|net)$/.test(i)) ||
       /\bnode\s+\S*(?:server|api)\b/.test(scripts);
+    const { imports, server } = sourceHints(
+      project.sourceFiles,
+      pending,
+      !backend && detected.some((tech) => tech.id === "node"),
+    );
     const candidates = collectSkills(project);
     if (detected.some((t) => t.id === "express") && !detected.some((t) => t.id === "node"))
       candidates.push({
@@ -116,16 +141,15 @@ export function recommend(projectDir: string, intent?: Intent) {
         continue;
       if (intent && !intents[intent].test(name)) continue;
       const tech = detected.find((t) => t.skills.includes(c.skill));
-      const dep = tech?.detect.packages?.find((d) => deps.has(d));
-      const config = tech?.detect.configFiles?.find((f) => existsSync(join(dir, f)));
+      const { dep, config } = (tech && evidence.get(tech)) ?? {};
       const choice =
         tech && Object.hasOwn(primary, tech.id)
           ? primary[tech.id] === name
           : tech?.skills[0] === c.skill;
-      const directImport = dep && [...imports].some((i) => i === dep || i.startsWith(dep + "/"));
+      const directImport = dep && imports.has(dep);
       const combo = combos.some((v) => v.skills.includes(c.skill));
       const migration = intents.migration.test(name);
-      const weakNode = tech?.id === "node" && !backend;
+      const weakNode = tech?.id === "node" && !backend && !server;
       const optional = [
         "typescript-advanced-types",
         "frontend-design",

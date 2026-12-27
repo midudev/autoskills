@@ -143,6 +143,25 @@ describe("resolveWorkspaces", () => {
     );
   });
 
+  it("keeps checking for a server after finding the last package import, including subpaths", () => {
+    writePackageJson(tmp.path, { dependencies: { react: "19", "@prisma/client": "6" } });
+    writeFile(tmp.path, "package-lock.json", "{}");
+    writeFile(
+      tmp.path,
+      "src/app.ts",
+      'import "react/jsx-runtime"; import "@prisma/client/runtime";',
+    );
+    const reasons = () => [...recommend(tmp.path).items.values()].flatMap((item) => item.reasons);
+    const before = reasons();
+    ok(before.includes("react 19 · imported"));
+    ok(before.includes("@prisma/client 6 · imported"));
+    ok(before.includes("Node tooling only"));
+    writeFile(tmp.path, "server/main.ts", 'import { createServer } from "node:http";');
+    const after = reasons();
+    ok(!after.includes("Node tooling only"));
+    ok(after.includes("package-lock.json"));
+  });
+
   it("ignores external manifests and Gradle includes, while keeping local imports", () => {
     const root = join(tmp.path, "root");
     addWorkspace(tmp.path, "root", { dependencies: { react: "19" } });
