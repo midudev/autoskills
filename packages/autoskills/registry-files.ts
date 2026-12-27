@@ -25,7 +25,10 @@ export function registryPath(input: string): string {
     parts.length > 65 ||
     parts.some(
       (part) =>
-        !part || part.startsWith(".") || /[. ]$|[<>:"|?*\p{Cc}]/u.test(part) || device.test(part),
+        !part ||
+        part.startsWith(".") ||
+        /[. ]$|[<>:"|?*\p{Cc}\p{Bidi_Control}]/u.test(part) ||
+        device.test(part),
     )
   )
     throw new Error("Invalid registry path");
@@ -39,7 +42,7 @@ export function manifestFiles(name: string, entry: RegistryEntry) {
   assertSkillName(name);
   if (
     !entry ||
-    !/^[\w.-]+\/[\w.-]+$/.test(entry.source) ||
+    !/^[\w-][\w.-]*\/[\w-][\w.-]*$/.test(entry.source) ||
     entry.skillPath !== entry.source + "/" + name ||
     !Array.isArray(entry.files) ||
     !entry.files.length ||

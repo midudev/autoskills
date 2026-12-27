@@ -6,7 +6,9 @@ import {
   readFileSync,
   readlinkSync,
   rmSync,
+  statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
@@ -253,6 +255,58 @@ describe("verified bundles", () => {
     equal((await responseBytes(new Response("123"), 3)).toString(), "123");
   });
 
+  it("preserves edits to the same skill or pin made while downloading", async () => {
+    const { entry, projectDir, registryDir, packed } = fixture();
+    const path = ".agents/skills/test/SKILL.md";
+    for (const edit of ["file", "pin", "version"]) {
+      const dir = join(projectDir, edit);
+      writeJson(dir, "skills-lock.json", { version: 1, skills: {} });
+      const lock = {
+        version: edit === "version" ? 2 : 1,
+        skills: edit === "pin" ? { test: { source: "other/source", sourceType: "github" } } : {},
+      };
+      process.env.AUTOSKILLS_CACHE_DIR = join(cache(), edit);
+      const result = await installSkill(entry.skillPath, [], {
+        projectDir: dir,
+        registryDir,
+        fetchImpl: (async () => {
+          writeJson(dir, "skills-lock.json", lock);
+          if (edit === "file") writeFile(dir, path, "my changes");
+          return new Response(packed);
+        }) as typeof fetch,
+      });
+      ok(!result.success, edit);
+      match(result.output, /changed during installation/);
+      deepEqual(JSON.parse(readFileSync(join(dir, "skills-lock.json"), "utf8")), lock);
+      if (edit === "file") equal(readFileSync(join(dir, path), "utf8"), "my changes");
+      else ok(!existsSync(join(dir, path)));
+    }
+  });
+
+  it("merges unrelated pins and makes a repeat frozen install read-only", async () => {
+    const { entry, projectDir, registryDir, packed } = fixture();
+    const other = { source: "owner/external", sourceType: "github", computedHash: "other" };
+    const lockPath = join(projectDir, "skills-lock.json");
+    const drawer = join(projectDir, ".agents/skills");
+    writeJson(projectDir, "skills-lock.json", { version: 2, skills: {} });
+    const result = await installSkill(entry.skillPath, [], {
+      projectDir,
+      registryDir,
+      fetchImpl: (async () => {
+        writeJson(projectDir, "skills-lock.json", { version: 2, skills: { other } });
+        return new Response(packed);
+      }) as typeof fetch,
+    });
+    ok(result.success, result.output);
+    const lock = JSON.parse(readFileSync(lockPath, "utf8"));
+    deepEqual(lock.skills.other, other);
+    equal(lock.skills.test.bundleHash, entry.bundleHash);
+    for (const path of [lockPath, drawer]) utimesSync(path, 1, 1);
+    const repeat = await installSkill(entry.skillPath, [], { projectDir, frozen: true });
+    ok(repeat.success, repeat.output);
+    for (const path of [lockPath, drawer]) equal(statSync(path).mtimeMs, 1000);
+  });
+
   it("falls back to verified raw files when the compressed response is invalid", async () => {
     const { entry, registry, projectDir, registryDir } = fixture();
     const requests: string[] = [];
@@ -306,6 +360,7 @@ describe("verified bundles", () => {
       ".git/config",
       "a//b",
       "notes/CON.txt",
+      "notes/\u202eexample.txt",
       "a.",
       "a\0b",
     ]) {
@@ -358,6 +413,23 @@ describe("verified bundles", () => {
     process.env.AUTOSKILLS_CACHE_DIR = outside;
     throws(() => clearAutoskillsCache(), /unrelated/);
     equal(readFileSync(join(outside, "notes.txt"), "utf8"), "keep");
+  });
+
+  it("validates the entire cache before deleting any old bundles or packed downloads", () => {
+    const { entry } = fixture();
+    mkdirSync(cache());
+    ok(!clearAutoskillsCache().removed);
+    ok(existsSync(cache()));
+    const packed = entry.bundleHash + "/.pack-v1-test";
+    const document = "b".repeat(64) + "/project/notes.txt";
+    writeFile(cache(), packed, "cache");
+    writeFile(cache(), document, "keep");
+    throws(() => clearAutoskillsCache(), /unrelated/);
+    equal(readFileSync(join(cache(), packed), "utf8"), "cache");
+    equal(readFileSync(join(cache(), document), "utf8"), "keep");
+    rmSync(join(cache(), "b".repeat(64)), { recursive: true });
+    ok(clearAutoskillsCache().removed);
+    ok(!existsSync(cache()));
   });
 });
 

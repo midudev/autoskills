@@ -54,6 +54,8 @@ export function lockedBundleHash(lock: Lock | null, name: string) {
 
 export function saveLock(dir: string, lock: Lock) {
   const path = join(dir, "skills-lock.json");
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (stat && !stat.isFile()) throw new Error("Expected a regular skills-lock.json");
   const temp = path + "." + randomUUID();
   lock.skills = Object.fromEntries(
     Object.keys(lock.skills)
@@ -61,7 +63,10 @@ export function saveLock(dir: string, lock: Lock) {
       .map((k) => [k, lock.skills[k]]),
   );
   try {
-    writeFileSync(temp, JSON.stringify(lock, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+    writeFileSync(temp, JSON.stringify(lock, null, 2) + "\n", {
+      flag: "wx",
+      mode: stat ? stat.mode & 0o777 : 0o644,
+    });
     renameSync(temp, path);
   } finally {
     rmSync(temp, { force: true });

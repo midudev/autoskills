@@ -44,8 +44,22 @@ export function clearAutoskillsCache() {
   // An override might point at a directory the CLI does not own. Never
   // recursively remove the configured directory or unrelated files in it.
   const entries = readdirSync(cacheDir, { withFileTypes: true });
+  if (!entries.length && process.env.AUTOSKILLS_CACHE_DIR) return { cacheDir, removed: false };
   for (const entry of entries) {
-    if (entry.isDirectory() && HASH.test(entry.name)) continue;
+    if (entry.isDirectory() && HASH.test(entry.name)) {
+      const dir = join(cacheDir, entry.name);
+      const children = readdirSync(dir, { withFileTypes: true });
+      if (
+        children.every((child) =>
+          child.isFile()
+            ? child.name.startsWith(".pack-v1-")
+            : child.isDirectory() &&
+              !child.name.startsWith(".") &&
+              lstatSync(join(dir, child.name, "SKILL.md"), { throwIfNoEntry: false })?.isFile(),
+        )
+      )
+        continue;
+    }
     if (entry.isFile() && /^cli-check-\d+\.\d+\.\d+$/.test(entry.name)) continue;
     throw new Error("Refusing to clear unrelated files in " + cacheDir);
   }
@@ -118,6 +132,7 @@ export function cacheBundle(name: string, hash: string, populate: (stage: string
   const temp = mkdtempSync(join(root, ".autoskills-"));
   const stage = join(temp, "new");
   const previous = join(temp, "previous");
+  let keepBackup = false;
   try {
     mkdirSync(stage);
     populate(stage);
@@ -129,12 +144,17 @@ export function cacheBundle(name: string, hash: string, populate: (stage: string
     try {
       renameSync(stage, dest);
     } catch (error) {
-      if (replace) renameSync(previous, dest);
+      if (replace) {
+        keepBackup = true;
+        renameSync(previous, dest);
+        keepBackup = false;
+      }
       throw error;
     }
     return dest;
   } finally {
     if (
+      !keepBackup &&
       checkCacheDirectory(dirname(root)) &&
       checkCacheDirectory(root) &&
       checkCacheDirectory(temp)

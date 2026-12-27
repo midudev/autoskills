@@ -6,7 +6,6 @@ import {
   mkdtempSync,
   renameSync,
   readlinkSync,
-  readFileSync,
   readdirSync,
   rmSync,
   symlinkSync,
@@ -15,6 +14,7 @@ import {
 import { dirname, join, relative, resolve } from "node:path";
 
 import { packageDir, VERSION } from "./package-info.ts";
+import { readRegularFile } from "./files.ts";
 
 import { checkDrawer, inspectBundle, lockedBundleHash, readLock, saveLock } from "./integrity.ts";
 import { parseSkillPath } from "./lib.ts";
@@ -87,7 +87,9 @@ export function loadRegistry(): Registry | null {
   if (_cachedRegistry !== undefined) return _cachedRegistry;
   const manifestPath = join(getRegistryDir(), "index.json");
   try {
-    const body = JSON.parse(readFileSync(manifestPath, "utf-8")) as Registry;
+    const body = JSON.parse(
+      readRegularFile(manifestPath, 32 * 1024 * 1024).toString("utf8"),
+    ) as Registry;
     if (!body?.skills || typeof body.skills !== "object" || Array.isArray(body.skills))
       throw new Error("Invalid registry");
     for (const [name, entry] of Object.entries(body.skills)) {
@@ -326,6 +328,14 @@ export async function installSkill(
   if (!entry || entry.skillPath !== skillPath)
     return fail("skill '" + skillName + "' not found in registry (unaudited).");
   let securityCheck: InstallSecurityCheck | undefined;
+  const done = (): InstallResult => ({
+    success: true,
+    output: `installed ${skillName} into .agents/skills/${skillName}`,
+    stderr: "",
+    exitCode: 0,
+    command,
+    securityCheck,
+  });
   try {
     const files = manifestFiles(skillName, entry);
     verifyBundleHash(files, entry.bundleHash);
@@ -361,25 +371,17 @@ export async function installSkill(
         );
     }
 
-    // Re-read after downloads. Concurrent workers can have committed other skills.
     checkDrawer(projectDir, ".agents");
-    const latest = (replace ? readLock(projectDir) : lock) ?? { version: 1, skills: {} };
-    const v2 = latest.version === 2;
-    let verified = replace ? inspectBundle(canonicalDir) : current;
-    if (
-      (old && latest.version !== lock?.version) ||
-      JSON.stringify(latest.skills[skillName]) !== JSON.stringify(old) ||
-      verified?.hash !== current?.hash
-    )
-      throw new Error("Skill changed during installation");
-    const links: string[] = [];
+    const v2 = lock?.version === 2;
+    const writeLock = !opts.frozen && (oldHash !== target || (v2 && !old?.bundleHash));
+    const links: { folder: string; path: string; existing: boolean }[] = [];
     for (const [folder, agent] of Object.entries(AGENT_FOLDER_MAP)) {
       const requested = agents.includes(agent) && !(opts.keepAgents && old && current);
       const path = join(projectDir, folder, "skills", skillName);
       if (!requested && !old) continue;
-      if (!requested && !lstatSync(path, { throwIfNoEntry: false })) continue;
-      checkDrawer(projectDir, folder);
       const stat = lstatSync(path, { throwIfNoEntry: false });
+      if (!requested && !stat) continue;
+      checkDrawer(projectDir, folder);
       if (
         stat?.isSymbolicLink() &&
         resolve(dirname(path), readlinkSync(path)) === resolve(canonicalDir)
@@ -389,15 +391,17 @@ export async function installSkill(
         if (requested) throw new Error("Existing agent skill protected: " + path);
         continue;
       }
-      if (requested || stat) links.push(path);
+      links.push({ folder, path, existing: !!stat });
     }
 
+    if (!replace && !links.length && !writeLock) return done();
     if (current && replace) rememberBundle(skillName, current.hash, canonicalDir);
     mkdirSync(dirname(canonicalDir), { recursive: true });
     const temp = mkdtempSync(join(dirname(canonicalDir), ".autoskills-"));
     const undo: (() => void)[] = [];
     try {
       const staged = join(temp, "new");
+      let verified = current;
       if (replace) {
         if (typeof source === "string") copyDir(source, staged);
         else writeBundle(staged, source);
@@ -407,6 +411,16 @@ export async function installSkill(
       const portable = verified?.portableHash;
       if (v2 && opts.frozen && old?.bundleHash && portable !== old.computedHash)
         throw new Error("Locked v2 content hash mismatch");
+      // Verify the live destinations after all expensive reads and staging.
+      // Other workers may have finished writes to unrelated lock entries.
+      checkDrawer(projectDir, ".agents");
+      const latest = readLock(projectDir) ?? { version: 1, skills: {} };
+      if (
+        latest.version !== (lock?.version ?? 1) ||
+        JSON.stringify(latest.skills[skillName]) !== JSON.stringify(old) ||
+        (replace && inspectBundle(canonicalDir)?.hash !== current?.hash)
+      )
+        throw new Error("Skill changed during installation");
       if (replace) {
         if (current) {
           renameSync(canonicalDir, join(temp, "old"));
@@ -415,9 +429,13 @@ export async function installSkill(
         renameSync(staged, canonicalDir);
         undo.push(() => rmSync(canonicalDir, { recursive: true, force: true }));
       }
-      for (const [i, path] of links.entries()) {
+      for (const [i, { folder, path, existing }] of links.entries()) {
+        checkDrawer(projectDir, folder);
         mkdirSync(dirname(path), { recursive: true });
-        if (existsSync(path)) {
+        const stat = lstatSync(path, { throwIfNoEntry: false });
+        if (existing ? !stat?.isDirectory() || inspectBundle(path)?.hash !== oldHash : stat)
+          throw new Error("Existing agent skill protected: " + path);
+        if (existing) {
           const backup = join(temp, String(i));
           renameSync(path, backup);
           undo.push(() => renameSync(backup, path));
@@ -436,7 +454,7 @@ export async function installSkill(
           undo.push(() => rmSync(path, { recursive: true, force: true }));
         }
       }
-      if (!opts.frozen && (oldHash !== target || (v2 && !old?.bundleHash))) {
+      if (writeLock) {
         const previousHash = replace ? current?.hash : old?.previousHash;
         latest.skills[skillName] = {
           source: entry.source,
@@ -458,14 +476,7 @@ export async function installSkill(
     return fail((err as Error).message);
   }
 
-  return {
-    success: true,
-    output: `installed ${skillName} into .agents/skills/${skillName}`,
-    stderr: "",
-    exitCode: 0,
-    command,
-    securityCheck,
-  };
+  return done();
 }
 
 // ── Batch install (concurrent + spinner) ─────────────────────
