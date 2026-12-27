@@ -987,7 +987,9 @@ function removePlacement(
     } catch (error) {
       if (lstatSync(backup, { throwIfNoEntry: false })) {
         if (lstatSync(skill.path, { throwIfNoEntry: false }))
-          throw new Error("Skill changed during removal. Original retained at " + backup);
+          throw new Error("Skill changed during removal. Original retained at " + backup, {
+            cause: error,
+          });
         renameSync(backup, skill.path);
       }
       rmdirSync(temp);
