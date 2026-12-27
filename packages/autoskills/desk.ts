@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
+import { BoundedBytes } from "./bytes.ts";
 import { realChild, readRegularFile } from "./files.ts";
 import { checkDrawer, readLock } from "./integrity.ts";
 import { spawn } from "node:child_process";
@@ -18,6 +19,7 @@ import {
   agentTargets,
   buildLibrary,
   parseFrontmatter,
+  pluginName,
   readSkillDetail,
   readSkillFile,
   removeInstalledSkills,
@@ -91,13 +93,10 @@ function securityHeaders(res: ServerResponse) {
   res.setHeader("X-Content-Type-Options", "nosniff");
 }
 
+const JSON_TYPE = "application/json; charset=utf-8";
+
 function json(res: ServerResponse, status: number, body: unknown): void {
-  const payload = JSON.stringify(body);
-  res.writeHead(status, {
-    "Content-Type": "application/json; charset=utf-8",
-    "Cache-Control": "no-store",
-  });
-  res.end(payload);
+  text(res, status, JSON.stringify(body), JSON_TYPE);
 }
 
 function text(
@@ -123,10 +122,11 @@ class InvalidRequest extends Error {
 
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolveBody, reject) => {
-    const chunks: Buffer[] = [];
-    let size = 0;
+    const body = new BoundedBytes(MAX_BODY_BYTES);
+    let discarded = 0;
     function tooLarge() {
-      chunks.length = 0;
+      req.off("data", receive);
+      req.off("end", finish);
       req.resume();
       reject(new InvalidRequest("Request body too large", 413));
     }
@@ -135,16 +135,18 @@ function readBody(req: IncomingMessage): Promise<string> {
     // limit before replying so a normal client can finish its last write
     // and receive 413 instead of a connection reset.
     const oversized = Number(req.headers["content-length"]) > MAX_BODY_BYTES;
-    req.on("data", (chunk: Buffer) => {
-      if (size > MAX_BODY_BYTES) return;
-      size += chunk.length;
-      if (size > MAX_BODY_BYTES) return tooLarge();
-      if (!oversized) chunks.push(chunk);
-    });
-    req.on("end", () => {
-      if (oversized || size > MAX_BODY_BYTES) return tooLarge();
-      resolveBody(Buffer.concat(chunks, size).toString("utf8"));
-    });
+    function receive(chunk: Buffer) {
+      if (oversized) {
+        discarded += chunk.length;
+        if (discarded > MAX_BODY_BYTES) tooLarge();
+      } else if (!body.append(chunk)) tooLarge();
+    }
+    function finish() {
+      if (oversized) return tooLarge();
+      resolveBody(body.bytes().toString("utf8"));
+    }
+    req.on("data", receive);
+    req.on("end", finish);
   });
 }
 
@@ -257,6 +259,21 @@ function createDeskRequestListener(opts: DeskOptions, token: string) {
   const projectDir = resolve(opts.projectDir);
   const expected = Buffer.from("Bearer " + token);
 
+  // Share only overlapping reads of the same view. Never reuse a snapshot
+  // after it completes, or across the start or end of a write.
+  const pending = new Map<boolean, Promise<string>>();
+  function readSnapshot(compact: boolean) {
+    const active = pending.get(compact);
+    if (active) return active;
+    const current = snapshot(opts, compact)
+      .then((data) => JSON.stringify(data))
+      .finally(() => {
+        if (pending.get(compact) === current) pending.delete(compact);
+      });
+    pending.set(compact, current);
+    return current;
+  }
+
   let writing = false;
   return async function listener(req: IncomingMessage, res: ServerResponse): Promise<void> {
     securityHeaders(res);
@@ -301,14 +318,19 @@ function createDeskRequestListener(opts: DeskOptions, token: string) {
         }
       }
 
+      if (method === "POST" && !path.startsWith("/api/")) {
+        req.resume();
+        return json(res, 404, { error: "not found" });
+      }
       const body = method === "POST" ? await parseJsonBody(req) : {};
       if (method === "POST" && path !== "/api/changes") {
         if (writing)
           return json(res, 409, { error: "A change is in progress. Try again shortly." });
         writing = ownsWrite = true;
+        pending.clear();
       }
       if (method === "GET" && path === "/api/snapshot") {
-        json(res, 200, await snapshot(opts, url.searchParams.get("view") === "desk"));
+        text(res, 200, await readSnapshot(url.searchParams.get("view") === "desk"), JSON_TYPE);
         return;
       }
 
@@ -350,7 +372,8 @@ function createDeskRequestListener(opts: DeskOptions, token: string) {
         const { name } = body;
         if (typeof name !== "string" || !name) throw new InvalidRequest("name required");
         const item = projectReport(projectDir, undefined, {
-          includeFiles: false,
+          detail: "plan",
+          inventory: [],
           projects: [],
           targets: new Set([name]),
         }).skills.find((s) => s.name === name);
@@ -395,14 +418,15 @@ function createDeskRequestListener(opts: DeskOptions, token: string) {
         if (!ids.size || typeof enabled !== "boolean")
           return json(res, 400, { error: "ids and enabled required" });
         const { skills, homeDir } = scanInstalledSkills(inventoryOpts(opts), {
+          ids,
+          lock: null,
           includeFiles: false,
         });
-        const names = buildLibrary(skills, inventoryOpts(opts))
+        const names = skills
           .filter(
             (s) =>
-              s.plugin === "claude.ai" &&
-              (s.scope === "system" || projectDir === homeDir) &&
-              ids.has(s.id),
+              pluginName(s.drawer) === "claude.ai" &&
+              (s.scope === "system" || projectDir === homeDir),
           )
           .map((s) => s.name);
         if (names.length !== ids.size)
@@ -475,7 +499,10 @@ function createDeskRequestListener(opts: DeskOptions, token: string) {
       if (status === 413) res.shouldKeepAlive = false;
       json(res, status, { error: (err as Error).message || "internal error" });
     } finally {
-      if (ownsWrite) writing = false;
+      if (ownsWrite) {
+        writing = false;
+        pending.clear();
+      }
     }
   };
 }

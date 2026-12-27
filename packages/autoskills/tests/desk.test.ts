@@ -10,7 +10,7 @@ import { createDeskServer } from "../desk.ts";
 import { skillIdForPath } from "../inventory.ts";
 import { _setRegistryDir, loadRegistry } from "../registry.ts";
 import type { RegistryEntry } from "../registry.ts";
-import { useTmpDir, writeFile } from "./helpers.ts";
+import { addWorkspace, useTmpDir, writeFile, writePackageJson } from "./helpers.ts";
 
 function sha256(buf: string | Buffer): string {
   return createHash("sha256").update(buf).digest("hex");
@@ -34,6 +34,7 @@ function httpJson(
     host?: string;
     headers?: Record<string, string>;
     raw?: string;
+    chunkSize?: number;
   } = {},
 ): Promise<{ status: number; body: string; headers: IncomingHttpHeaders }> {
   return new Promise((resolve, reject) => {
@@ -48,9 +49,11 @@ function httpJson(
         headers: {
           Host: opts.host || target.host,
           Accept: "application/json",
-          ...(payload
-            ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) }
-            : {}),
+          ...(payload && opts.chunkSize
+            ? { "Content-Type": "application/json" }
+            : payload
+              ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) }
+              : {}),
           ...opts.headers,
         },
       },
@@ -67,7 +70,11 @@ function httpJson(
       },
     );
     req.on("error", reject);
-    if (payload) req.write(payload);
+    if (payload && opts.chunkSize) {
+      const bytes = Buffer.from(payload);
+      for (let i = 0; i < bytes.length; i += opts.chunkSize)
+        req.write(bytes.subarray(i, i + opts.chunkSize));
+    } else if (payload) req.write(payload);
     req.end();
   });
 }
@@ -231,6 +238,31 @@ describe("desk server", () => {
     }
   });
 
+  it("isolates overlapping views and refreshes the filesystem on the next request", async () => {
+    const project = join(tmp.path, "project");
+    mkdirSync(project);
+    writePackageJson(project, { workspaces: ["apps/*"] });
+    for (let i = 0; i < 16; i++) addWorkspace(project, "apps/site-" + i);
+    const desk = await startDesk(project, join(tmp.path, "home"));
+    try {
+      const view = "/api/snapshot?view=desk";
+      const [a, b, full] = await Promise.all([
+        desk.request(view),
+        desk.request(view),
+        desk.request("/api/snapshot"),
+      ]);
+      equal(a.status, 200);
+      equal(a.body, b.body);
+      ok(!("installed" in JSON.parse(a.body)));
+      deepStrictEqual(JSON.parse(full.body).installed, []);
+      writeFile(project, ".agents/skills/fresh/SKILL.md", "# Fresh");
+      const next = await desk.request(view);
+      equal(JSON.parse(next.body).library[0].name, "fresh");
+    } finally {
+      await desk.close();
+    }
+  });
+
   it("rejects non-localhost hosts", async () => {
     const project = join(tmp.path, "project");
     const home = join(tmp.path, "home");
@@ -286,6 +318,26 @@ describe("desk server", () => {
         (await desk.request(path, { method, body: { ids: [id], note: "x".repeat(1_000_000) } }))
           .status,
         413,
+      );
+      equal(
+        (
+          await desk.request(path, {
+            method,
+            body: { ids: [id], note: "é".repeat(500_000) },
+            chunkSize: 16381,
+          })
+        ).status,
+        413,
+      );
+      equal(
+        (
+          await desk.request(path, {
+            method,
+            body: { ids: [id, 1], note: "é".repeat(10) },
+            chunkSize: 1,
+          })
+        ).status,
+        400,
       );
       for (const headers of [
         { Origin: "null" },
