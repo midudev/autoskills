@@ -67,6 +67,7 @@ export function recommend(
   projectDir: string,
   intent?: Intent,
   projects = detectProjects(projectDir),
+  targets?: ReadonlySet<string>,
 ) {
   const items = new Map<string, Suggestion>();
   const workspaces = projects.map((project) => {
@@ -88,29 +89,6 @@ export function recommend(
     const scripts = Object.values(packageSection(pkg, "scripts"))
       .filter((value) => typeof value === "string")
       .join(" ");
-    const pending = new Set<string>();
-    const evidence = new Map(
-      detected.map((tech) => {
-        const dep = tech.detect.packages?.find((name) => deps.has(name));
-        if (dep) pending.add(dep);
-        const config = dep
-          ? undefined
-          : tech.detect.configFiles?.find((f) => existsSync(join(dir, f)));
-        return [tech, { dep, config }] as const;
-      }),
-    );
-    const cf =
-      deps.has("cf") ||
-      existsSync(join(dir, "cloudflare.config.ts")) ||
-      /\bcf\s+deploy\b/.test(scripts);
-    const backend =
-      detected.some((t) => ["express", "nestjs", "hono", "fastify", "elysia"].includes(t.id)) ||
-      /\bnode\s+\S*(?:server|api)\b/.test(scripts);
-    const { imports, server } = sourceHints(
-      project.sourceFiles,
-      pending,
-      !backend && detected.some((tech) => tech.id === "node"),
-    );
     const candidates = collectSkills(project);
     if (detected.some((t) => t.id === "express") && !detected.some((t) => t.id === "node"))
       candidates.push({
@@ -134,17 +112,47 @@ export function recommend(
         sources: ["Frontend"],
         installed: false,
       });
+    // Keep the full stack and combination detection, but only read evidence
+    // that can affect one of the requested suggestions.
+    const pending = new Set<string>();
+    const selected = [];
     for (const c of candidates) {
       const name = parseSkillPath(c.skill).skillName;
-      if (name === "wrangler" && cf) continue;
+      if (targets && !targets.has(name)) continue;
+      if (intent && !intents[intent].test(name)) continue;
+      if (
+        name === "wrangler" &&
+        (deps.has("cf") ||
+          /\bcf\s+deploy\b/.test(scripts) ||
+          existsSync(join(dir, "cloudflare.config.ts")))
+      )
+        continue;
       if (name === "migrate-to-vinext" && !deps.has("next")) continue;
       if (name === "svelte5-best-practices" && major("svelte") < 5) continue;
       if (name === "tailwind-v4-shadcn" && major("tailwindcss") < 4) continue;
       if (name === "next-cache-components-adoption" && major("next") < 16 && intent !== "migration")
         continue;
-      if (intent && !intents[intent].test(name)) continue;
       const tech = detected.find((t) => t.skills.includes(c.skill));
-      const { dep, config } = (tech && evidence.get(tech)) ?? {};
+      const dep = tech?.detect.packages?.find((name) => deps.has(name));
+      if (dep) pending.add(dep);
+      selected.push({ c, name, tech, dep });
+    }
+    const backend =
+      detected.some((t) => ["express", "nestjs", "hono", "fastify", "elysia"].includes(t.id)) ||
+      /\bnode\s+\S*(?:server|api)\b/.test(scripts);
+    const { imports, server } = sourceHints(
+      project.sourceFiles,
+      pending,
+      !backend && selected.some(({ tech }) => tech?.id === "node"),
+    );
+    const configs = new Map<string, string | undefined>();
+    for (const { c, name, tech, dep } of selected) {
+      if (tech?.detect.configFiles && !dep && !configs.has(tech.id)) {
+        configs.set(
+          tech.id,
+          tech.detect.configFiles.find((f) => existsSync(join(dir, f))),
+        );
+      }
       const choice =
         tech && Object.hasOwn(primary, tech.id)
           ? primary[tech.id] === name
@@ -179,7 +187,7 @@ export function recommend(
         ? "Node tooling only"
         : dep
           ? dep + " " + deps.get(dep) + (directImport ? " · imported" : "")
-          : (config ?? c.sources.join(" + "));
+          : ((tech && configs.get(tech.id)) ?? c.sources.join(" + "));
       const prev = items.get(name);
       // Projects are visited once. Several recommendations can share this name.
       const paths = prev?.workspaces ?? [];

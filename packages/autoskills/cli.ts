@@ -481,12 +481,26 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
   }
   const diagnostics = ["doctor", "check", "audit"].includes(command);
   const direct = frozen || ["add", "remove", "restore", "update"].includes(command);
+  const frozenLock = frozen ? readLock(projectDir) : undefined;
+  if (frozen && !frozenLock) throw new Error("Missing skills-lock.json");
   // Keep the complete evidence in previews and interactive choices. Diffs
   // and explicit JSON mutations never display a recommendation or its rank.
   const needsEvidence = !flags.has("--diff") && !(direct && json && !dry && (yes || frozen));
+  // The text overview includes totals for every installed skill. A JSON
+  // installation plan only returns its candidates, even in a large project.
+  const onlySuggestions = json && (command === "" || command === "install");
   const report = projectReport(projectDir, intent, {
+    lock: frozenLock,
     projects: needsEvidence ? await detectProjectsAsync(projectDir) : [],
-    targets: direct ? (names.length ? new Set(names) : "locked") : undefined,
+    targets: direct
+      ? names.length
+        ? new Set(names)
+        : "locked"
+      : onlySuggestions
+        ? flags.has("--minimal")
+          ? "essential"
+          : "recommended"
+        : undefined,
     includeFiles: command === "audit" || (json && diagnostics),
   });
   const { catalog, skills } = report;
@@ -557,10 +571,8 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
       return log("   " + choices.length + " matches");
     }
     choices = choices.filter((s) => ["available", "update", "missing"].includes(s.status));
-  } else if (frozen) {
-    const lock = readLock(projectDir);
-    if (!lock) throw new Error("Missing skills-lock.json");
-    choices = Object.keys(lock.skills).map(lookup);
+  } else if (frozenLock) {
+    choices = Object.keys(frozenLock.skills).map(lookup);
     if (choices.some((s) => !s.managed || s.status === "modified" || s.status === "external"))
       throw new Error("Cannot reproduce modified or external skills");
   } else if (action === "update") {

@@ -93,6 +93,30 @@ describe("manager lifecycle", () => {
     strictEqual(readFileSync(join(tmp.path, ".claude/skills/seo/SKILL.md"), "utf8"), "# Local");
   });
 
+  it("limits JSON plans to their suggestions without losing status, review or stack evidence", async () => {
+    legacy();
+    writePackageJson(tmp.path, { dependencies: { astro: "7", react: "19" } });
+    writeFile(tmp.path, "src/app.ts", 'import "astro/config"; import "react/jsx-runtime"');
+    writeFile(tmp.path, ".claude/skills/seo/SKILL.md", "# Local");
+    writeFile(tmp.path, ".agents/skills/other/SKILL.md", "# Unrelated");
+    const report = await run(["doctor"]);
+    for (const flags of [[], ["--minimal"]]) {
+      const { choices, workspaces } = await run(["install", "--dry-run", ...flags]);
+      deepStrictEqual(workspaces, report.workspaces);
+      const expected = report.recommended.filter(
+        (s: { essential: boolean }) => !flags.length || s.essential,
+      );
+      ok(expected.length);
+      const sorted = (rows: { name: string }[]) =>
+        rows.toSorted((a, b) => a.name.localeCompare(b.name));
+      deepStrictEqual(sorted(choices), sorted(expected));
+    }
+    writePackageJson(tmp.path, {});
+    rmSync(join(tmp.path, "src"), { recursive: true });
+    deepStrictEqual((await run(["--dry-run"])).choices, []);
+    strictEqual((await run(["doctor"])).counts.updates, 1);
+  });
+
   it("refuses a frozen or restore pin that changed after review", async () => {
     legacy();
     const original = JSON.parse(readFileSync(lock(), "utf8"));

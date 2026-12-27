@@ -1,7 +1,7 @@
 import { basename, join } from "node:path";
 import { readdirSync } from "node:fs";
 import { inspectBundle, lockedBundleHash, readLock, checkDrawer } from "./integrity.ts";
-import { loadRegistry, securityCheckForEntry } from "./installer.ts";
+import { loadRegistry, securityCheckForEntry, type Registry } from "./installer.ts";
 import { scanInstalledSkills, type InstalledSkill } from "./inventory.ts";
 import { recommend, type Intent } from "./recommendations.ts";
 import type { detectProjects } from "./lib.ts";
@@ -51,36 +51,65 @@ interface ReportOptions {
   inventory?: InstalledSkill[];
   includeFiles?: boolean;
   projects?: ReturnType<typeof detectProjects>;
-  /** A direct action only needs these registry names or full skill paths. */
-  targets?: ReadonlySet<string> | "locked";
+  lock?: ReturnType<typeof readLock>;
+  /** Omit unrelated bundles only when the caller doesn't need global diagnostics. */
+  targets?: ReadonlySet<string> | "locked" | "recommended" | "essential";
+}
+
+function selectCandidates(
+  registry: Registry,
+  projectDir: string,
+  intent: Intent | undefined,
+  { targets, projects, lock }: ReportOptions,
+) {
+  const all = Object.entries(registry.skills);
+  let selected: Set<string> | undefined;
+  if (targets === "locked") {
+    selected = new Set(Object.keys(lock?.skills ?? {}));
+  } else if (targets && typeof targets !== "string") {
+    selected = new Set();
+    for (const [name, entry] of all)
+      if (targets.has(name) || targets.has(entry.skillPath)) selected.add(name);
+  }
+  const { items, workspaces } = recommend(projectDir, intent, projects, selected);
+  if (targets === "recommended" || targets === "essential") {
+    selected = new Set();
+    for (const [name, item] of items)
+      if (targets === "recommended" || item.essential) selected.add(name);
+  }
+  const entries = selected ? all.filter(([name]) => selected.has(name)) : all;
+  return { entries, selected, items, workspaces };
 }
 
 export function projectReport(
   projectDir: string,
   intent?: Intent,
-  { inventory, includeFiles = true, projects, targets }: ReportOptions = {},
+  {
+    inventory,
+    includeFiles = true,
+    projects,
+    targets,
+    lock = readLock(projectDir),
+  }: ReportOptions = {},
 ) {
   const registry = loadRegistry();
   if (!registry) throw new Error("Missing skills registry");
   const hasSharedDirectory = checkDrawer(projectDir, ".agents");
-  const lock = readLock(projectDir);
-  const { items, workspaces } = recommend(projectDir, intent, projects);
-  const entries = Object.entries(registry.skills).filter(
-    ([name, entry]) =>
-      !targets ||
-      (targets === "locked"
-        ? lock && Object.hasOwn(lock.skills, name)
-        : targets.has(name) || targets.has(entry.skillPath)),
-  );
-  const selected = targets ? new Set(entries.map(([name]) => name)) : undefined;
+  const { entries, selected, items, workspaces } = selectCandidates(registry, projectDir, intent, {
+    targets,
+    projects,
+    lock,
+  });
   const local = inventory
     ? inventory.filter(
         (s) => s.scope === "project" && (!selected || selected.has(basename(s.path))),
       )
-    : scanInstalledSkills(
-        { projectDir, homeDir: projectDir },
-        { lock, includeFiles, names: selected },
-      ).skills;
+    : selected?.size === 0
+      ? []
+      : scanInstalledSkills(
+          { projectDir, homeDir: projectDir },
+          { lock, includeFiles, names: selected },
+        ).skills;
   const placements = new Map<string, InstalledSkill[]>();
   for (const skill of local) {
     const name = basename(skill.path);
@@ -89,9 +118,10 @@ export function projectReport(
     else placements.set(name, [skill]);
   }
   const shared = join(projectDir, ".agents", "skills");
-  const names = hasSharedDirectory
-    ? new Set(readdirSync(shared).map((name) => name.toLowerCase()))
-    : null;
+  const names =
+    hasSharedDirectory && entries.length
+      ? new Set(readdirSync(shared).map((name) => name.toLowerCase()))
+      : null;
   const context = contextReport(local);
   const broken = local.filter((s) => s.broken).map((s) => s.path);
   const catalog = entries.map(([name, entry]) => {
