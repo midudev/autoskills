@@ -115,6 +115,22 @@ describe("scanInstalledSkills", () => {
     equal(readSkillFile(skillIdForPath(other), "SKILL.md", opts), null);
   });
 
+  it("reuses linked Markdown contents without treating a different extension as a skill", () => {
+    const opts = { projectDir: tmp.path, homeDir: tmp.path };
+    const source = join(tmp.path, ".agents/skills/standalone.md");
+    const drawer = join(tmp.path, ".claude/skills");
+    writeFile(tmp.path, ".agents/skills/standalone.md", "# Local skill");
+    mkdirSync(drawer, { recursive: true });
+    symlinkSync(source, join(drawer, "alias.md"), "file");
+    symlinkSync(source, join(drawer, "other.txt"), "file");
+    const { skills } = scanInstalledSkills(opts);
+    equal(skills.length, 2);
+    equal(skills[0].contentId, skills[1].contentId);
+    equal(skills[1].kind, "symlink");
+    equal(readSkillDetail(skills[1].id, opts)?.body, "# Local skill");
+    equal(readSkillFile(skills[1].id, "other.txt", opts), null);
+  });
+
   it("counts linked files once and keeps same-name global and project removals separate", () => {
     const projectDir = join(tmp.path, "project");
     const homeDir = join(tmp.path, "home");

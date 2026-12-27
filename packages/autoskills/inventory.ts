@@ -271,47 +271,6 @@ function listSkillFiles(skillPath: string, kind: SkillKind): string[] {
   return files.sort();
 }
 
-function classifyEntry(
-  abs: string,
-  entry: Dirent,
-): {
-  kind: SkillKind;
-  linkTarget: string | null;
-  broken: boolean;
-  isDir: boolean;
-  isFile: boolean;
-} | null {
-  if (entry.isSymbolicLink()) {
-    let target: string | null;
-    let broken = false;
-    let isDir = false;
-    let isFile = false;
-    try {
-      target = readlinkSync(abs);
-    } catch {
-      target = null;
-    }
-    try {
-      const st = statSync(abs);
-      isDir = st.isDirectory();
-      isFile = st.isFile();
-    } catch {
-      broken = true;
-    }
-    return { kind: "symlink", linkTarget: target, broken, isDir, isFile };
-  }
-
-  if (entry.isDirectory()) {
-    return { kind: "folder", linkTarget: null, broken: false, isDir: true, isFile: false };
-  }
-
-  if (entry.isFile()) {
-    return { kind: "file", linkTarget: null, broken: false, isDir: false, isFile: true };
-  }
-
-  return null;
-}
-
 interface ScanOptions {
   includeFiles?: boolean;
   ids?: ReadonlySet<string>;
@@ -326,14 +285,15 @@ interface Scan {
   includeFiles: boolean;
   contents: Map<
     string,
-    Pick<InstalledSkill, "description" | "frontmatter" | "contentId" | "tokens" | "files">
+    {
+      isFile: boolean;
+      data: Pick<InstalledSkill, "description" | "frontmatter" | "contentId" | "tokens" | "files">;
+    }
   >;
   body?: string;
 }
 
-function readContents(path: string, kind: SkillKind, scan: Scan) {
-  const cached = scan.contents.get(path);
-  if (cached) return cached;
+function readContents(path: string, kind: "file" | "folder", scan: Scan) {
   const file = kind === "file" ? path : join(path, "SKILL.md");
   // A directory may itself be a linked skill. Its entry point must still
   // belong to that skill, not point to an unrelated file on the machine.
@@ -354,25 +314,49 @@ function readContents(path: string, kind: SkillKind, scan: Scan) {
     },
     files: scan.includeFiles ? listSkillFiles(path, kind) : [],
   };
-  scan.contents.set(path, result);
+  scan.contents.set(path, { isFile: kind === "file", data: result });
   if (scan.remaining?.size === 1) scan.body = body;
   return result;
 }
 
 function buildSkill(
   abs: string,
+  realDir: string,
   id: string,
   entry: Dirent,
   scope: SkillScope,
   drawer: string,
   scan: Scan,
 ): InstalledSkill | null {
-  const info = classifyEntry(abs, entry);
-  if (!info || (info.isFile && extname(abs).toLowerCase() !== ".md")) return null;
-  if (!info.isFile && !info.isDir && !info.broken) return null;
+  const linked = entry.isSymbolicLink();
+  let isFile = entry.isFile();
+  if (!linked && !isFile && !entry.isDirectory()) return null;
+
+  let linkTarget: string | null = null;
+  let path = join(realDir, entry.name);
+  let broken = false;
+  if (linked) {
+    try {
+      linkTarget = readlinkSync(abs);
+      path = realpathSync.native(abs);
+      // The shared directory is scanned first. Reuse its type as well as
+      // its contents when a second agent points to the same skill.
+      const cached = scan.contents.get(path);
+      if (cached) isFile = cached.isFile;
+      else {
+        const stat = statSync(path);
+        if (!stat.isFile() && !stat.isDirectory()) return null;
+        isFile = stat.isFile();
+      }
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR" && code !== "ELOOP") return null;
+      broken = true;
+    }
+  }
 
   let contents;
-  if (info.broken) {
+  if (broken) {
     contents = {
       contentId: id,
       frontmatter: {} as Record<string, string>,
@@ -381,23 +365,20 @@ function buildSkill(
       files: [],
     };
   } else {
-    try {
-      const path = realpathSync.native(abs);
-      if (info.isFile && extname(path).toLowerCase() !== ".md") return null;
-      if (
-        info.isFile &&
-        info.kind === "symlink" &&
-        scope === "project" &&
-        !realChild(scan.projectDir, abs)
-      )
+    if (isFile) {
+      if (extname(abs).toLowerCase() !== ".md" || extname(path).toLowerCase() !== ".md")
         return null;
-      contents = readContents(path, info.isFile ? "file" : "folder", scan);
+      if (linked && scope === "project" && !realChild(scan.projectDir, abs)) return null;
+    }
+    try {
+      contents =
+        scan.contents.get(path)?.data ?? readContents(path, isFile ? "file" : "folder", scan);
     } catch {
       return null;
     }
   }
   if (!contents) return null;
-  const skill = {
+  const skill: InstalledSkill = {
     ...contents,
     id,
     name: (contents.frontmatter.name || entry.name.replace(/\.md$/i, "")).trim(),
@@ -405,9 +386,9 @@ function buildSkill(
     drawer,
     agent: agentForDrawer(drawer),
     path: abs,
-    kind: info.kind,
-    linkTarget: info.linkTarget,
-    broken: info.broken,
+    kind: linked ? "symlink" : isFile ? "file" : "folder",
+    linkTarget,
+    broken,
     managed: scope === "project" && scan.managed.has(entry.name),
   };
   return skill;
@@ -415,13 +396,20 @@ function buildSkill(
 
 function scanSkillsDir(skillsDir: string, scope: SkillScope, drawer: string, scan: Scan): void {
   if (scan.remaining?.size === 0 || !existsSync(skillsDir)) return;
-  if (scope === "project" && !realChild(scan.projectDir, skillsDir)) return;
-  for (const entry of safeReaddir(skillsDir)) {
+  let realDir;
+  try {
+    realDir =
+      scope === "project" ? realChild(scan.projectDir, skillsDir) : realpathSync.native(skillsDir);
+  } catch {
+    return;
+  }
+  if (!realDir) return;
+  for (const entry of safeReaddir(realDir)) {
     if (entry.name.startsWith(".") || SKIP_DIRS.has(entry.name)) continue;
     const abs = join(skillsDir, entry.name);
     const id = skillIdForPath(abs);
     if (scan.remaining && !scan.remaining.has(id)) continue;
-    const skill = buildSkill(abs, id, entry, scope, drawer, scan);
+    const skill = buildSkill(abs, realDir, id, entry, scope, drawer, scan);
     if (!skill) continue;
     scan.skills.push(skill);
     scan.remaining?.delete(id);
@@ -490,6 +478,7 @@ function scanRoot(root: string, scope: SkillScope, scan: Scan, projectDir: strin
     const skillsDir = join(root, drawer, "skills");
     scannedSkillsDirs.add(resolve(skillsDir));
     scanSkillsDir(skillsDir, scope, drawer, scan);
+    if (scan.remaining?.size === 0) return;
   }
 
   // Claude keeps the skills of the signed-in claude.ai account one level deeper.
@@ -510,6 +499,7 @@ function scanRoot(root: string, scope: SkillScope, scan: Scan, projectDir: strin
     const abs = join(root, rel);
     if (!existsSync(abs) || (scope === "project" && !realChild(root, abs))) continue;
     walkPluginTree(abs, rel, scope, scan, 0, active);
+    if (scan.remaining?.size === 0) return;
   }
 
   for (const entry of safeReaddir(root)) {
