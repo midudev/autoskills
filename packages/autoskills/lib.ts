@@ -27,7 +27,7 @@ import {
 
 // ── Internal Constants ───────────────────────────────────────
 
-const AGENT_FOLDER_ENTRIES = Object.entries(AGENT_FOLDER_MAP);
+export const AGENT_FOLDER_ENTRIES = Object.entries(AGENT_FOLDER_MAP);
 
 const SCAN_SKIP_DIRS = new Set([
   "node_modules",

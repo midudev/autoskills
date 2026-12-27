@@ -24,13 +24,11 @@ export * from "./registry.ts";
 
 import { checkDrawer, inspectBundle, lockedBundleHash, type BundleChecks } from "./integrity.ts";
 import { backUp, ProjectEdits } from "./project-edits.ts";
-import { parseSkillPath } from "./lib.ts";
+import { AGENT_FOLDER_ENTRIES, parseSkillPath, type SkillEntry } from "./lib.ts";
 import { manifestFiles, readRegistryFiles, verifyBundleHash } from "./registry-files.ts";
 import { cacheBundle, cachedBundle, readCachedPack, savePack, writeBundle } from "./cache.ts";
 export { cachedBundle, getAutoskillsCacheDir, clearAutoskillsCache } from "./cache.ts";
 import { downloadFiles } from "./downloads.ts";
-import type { SkillEntry } from "./lib.ts";
-import { AGENT_FOLDER_MAP } from "./skills-map.ts";
 import {
   log,
   write,
@@ -156,10 +154,28 @@ function copyDir(src: string, dest: string): void {
 }
 
 export function agentFolderFor(agent: string): string | null {
-  for (const [folder, name] of Object.entries(AGENT_FOLDER_MAP)) {
+  for (const [folder, name] of AGENT_FOLDER_ENTRIES) {
     if (name === agent) return folder;
   }
   return null;
+}
+
+// Discover optional agent directories at most once per batch. Requested
+// destinations always go through preflight, even when they don't exist yet.
+function agentTargets(projectDir: string, agents: string[]) {
+  const all = AGENT_FOLDER_ENTRIES.map(([folder, agent]) => ({
+    folder,
+    requested: agents.includes(agent),
+  }));
+  const selected = all.filter((target) => target.requested);
+  let existing: typeof all | undefined;
+  return (managed: boolean) => {
+    if (!managed) return selected;
+    return (existing ??= all.filter(
+      ({ folder, requested }) =>
+        requested || lstatSync(join(projectDir, folder, "skills"), { throwIfNoEntry: false }),
+    ));
+  };
 }
 
 // Keep downloaded buffers out of the closure retained until the batch commits.
@@ -188,7 +204,7 @@ export async function installSkill(
   opts: InstallOptions = {},
 ): Promise<InstallResult> {
   const batch = new ProjectEdits(opts.projectDir || process.cwd());
-  const result = await prepareSkill(batch, skillPath, agents, opts);
+  const result = await prepareSkill(batch, skillPath, agentTargets(batch.dir, agents), opts);
   const error = batch.commit().get(parseSkillPath(skillPath).skillName);
   return error ? installFailure(result.command, error) : result;
 }
@@ -196,7 +212,7 @@ export async function installSkill(
 async function prepareSkill(
   batch: ProjectEdits,
   skillPath: string,
-  agents: string[],
+  targets: ReturnType<typeof agentTargets>,
   opts: InstallOptions,
 ): Promise<InstallResult> {
   const projectDir = batch.dir;
@@ -256,9 +272,8 @@ async function prepareSkill(
     const writeLock = !opts.frozen && (oldHash !== target || (v2 && !old?.bundleHash));
     // Reject occupied agent destinations before fetching or filling the cache.
     const links: { folder: string; path: string; existing: boolean }[] = [];
-    for (const [folder, agent] of Object.entries(AGENT_FOLDER_MAP)) {
-      const requested = agents.includes(agent) && !(opts.keepAgents && old && current);
-      if (!requested && !old) continue;
+    for (const { folder, requested: selected } of targets(!!old)) {
+      const requested = selected && !(opts.keepAgents && old && current);
       const path = join(projectDir, folder, "skills", skillName);
       const stat = lstatSync(path, { throwIfNoEntry: false });
       if (!requested && !stat) continue;
@@ -424,6 +439,7 @@ async function installBatch(
   onProgress?: () => void,
 ): Promise<InstallAllResult> {
   const batch = new ProjectEdits(opts.projectDir || process.cwd());
+  const targets = agentTargets(batch.dir, agents);
   const sorted = sortByRepo(skills);
   const prepared: { skill: string; result: InstallResult }[] = [];
   const jobs = sorted.values();
@@ -436,7 +452,7 @@ async function installBatch(
   async function worker() {
     for (const { skill } of jobs) {
       if (opts.verbose) log(cyan("   ◆ " + terminalText(skill)));
-      const result = await prepareSkill(batch, skill, agents, options);
+      const result = await prepareSkill(batch, skill, targets, options);
       prepared.push({ skill, result });
       onProgress?.();
     }

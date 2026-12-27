@@ -677,6 +677,35 @@ describe("installSkill", () => {
     equal(result.securityChecks.find((check) => check.name === "second-skill")?.status, "warning");
   });
 
+  it("rediscovers agent copies on the next batch and protects independent edits", async () => {
+    const registryDir = join(tmp.path, "registry");
+    const projectDir = join(tmp.path, "project");
+    const names = ["first", "second"];
+    const entries = names.map((name) => ({
+      skill: "owner/repo/" + name,
+      sources: [],
+      installed: false,
+    }));
+    const install = async (version: string, agents: string[]) => {
+      buildRegistry(
+        registryDir,
+        names.map((name) => ({ name, source: "owner/repo", files: { "SKILL.md": version } })),
+      );
+      _setRegistryDir(registryDir);
+      const result = await installAll(entries, agents, { projectDir, quiet: true });
+      equal(result.installed, 2, JSON.stringify(result.errors));
+    };
+    await install("original", []);
+    const agent = join(projectDir, ".junie/skills");
+    writeFile(agent, "first/SKILL.md", "original");
+    writeFile(agent, "second/SKILL.md", "keep");
+    await install("updated", ["claude-code"]);
+    equal(readFileSync(join(agent, "first/SKILL.md"), "utf8"), "updated");
+    equal(readFileSync(join(agent, "second/SKILL.md"), "utf8"), "keep");
+    for (const name of names)
+      equal(readFileSync(join(projectDir, ".claude/skills", name, "SKILL.md"), "utf8"), "updated");
+  });
+
   it("rolls back a batch and its agent links if the lock cannot be replaced", async () => {
     const registryDir = join(tmp.path, "registry");
     const projectDir = join(tmp.path, "project");
