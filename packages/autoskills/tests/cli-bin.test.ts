@@ -10,9 +10,14 @@ function runBin(args: string[], cwd: string, expectedStatus = 0) {
   const cli = join(import.meta.dirname, "..", "index.mjs");
   const env: NodeJS.ProcessEnv = {
     ...process.env,
+    HOME: cwd,
+    USERPROFILE: cwd,
+    AUTOSKILLS_NO_UPDATE_CHECK: "1",
     AUTOSKILLS_CACHE_DIR: join(cwd, "cache"),
     AUTOSKILLS_REGISTRY_BASE_URL: "http://127.0.0.1:1",
   };
+  delete env.GH_TOKEN;
+  delete env.GITHUB_TOKEN;
   if (args.includes("--json")) env.FORCE_COLOR = "1";
   else {
     delete env.FORCE_COLOR;

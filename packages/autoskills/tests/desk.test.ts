@@ -1,7 +1,6 @@
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { deepStrictEqual, equal, match, ok } from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, symlinkSync, unlinkSync } from "node:fs";
 import { request, type IncomingHttpHeaders } from "node:http";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -9,12 +8,8 @@ import type { AddressInfo } from "node:net";
 import { createDeskServer } from "../desk.ts";
 import { skillIdForPath } from "../inventory.ts";
 import { _setRegistryDir, loadRegistry } from "../registry.ts";
-import type { RegistryEntry } from "../registry.ts";
+import { buildRegistry } from "./registry-fixture.ts";
 import { addWorkspace, useTmpDir, writeFile, writePackageJson } from "./helpers.ts";
-
-function sha256(buf: string | Buffer): string {
-  return createHash("sha256").update(buf).digest("hex");
-}
 
 function listen(server: ReturnType<typeof createDeskServer>): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -79,47 +74,8 @@ function httpJson(
   });
 }
 
-function buildRegistry(dir: string, name: string, content: string): void {
-  mkdirSync(join(dir, name), { recursive: true });
-  writeFileSync(join(dir, name, "SKILL.md"), content);
-  const hash = sha256(content);
-  const entry: RegistryEntry = {
-    source: "owner/repo",
-    skillPath: `owner/repo/${name}`,
-    commitSha: "deadbeef",
-    files: ["SKILL.md"],
-    sha256: { "SKILL.md": hash },
-    bundleHash: sha256(`SKILL.md:${hash}`),
-    review: {
-      status: "approved",
-      flags: [],
-      summary: "test",
-      model: "test-model",
-      promptVersion: "1.0.0",
-      reviewedAt: new Date().toISOString(),
-    },
-  };
-  writeFileSync(
-    join(dir, "index.json"),
-    JSON.stringify(
-      {
-        version: 1,
-        generatedAt: new Date().toISOString(),
-        reviewer: { model: "test-model", promptVersion: "1.0.0" },
-        skills: { [name]: entry },
-      },
-      null,
-      2,
-    ),
-  );
-}
-
 describe("desk server", () => {
   const tmp = useTmpDir();
-
-  afterEach(() => {
-    _setRegistryDir(null);
-  });
 
   async function startDesk(project: string, home: string) {
     const server = createDeskServer({
@@ -477,14 +433,21 @@ describe("desk server", () => {
     }
   });
 
-  it("installs a registry skill through the API", async () => {
+  it("installs a registry skill through the API", async (t) => {
     const project = join(tmp.path, "project");
     const home = join(tmp.path, "home");
     const regDir = join(tmp.path, "registry");
     mkdirSync(project, { recursive: true });
     mkdirSync(home, { recursive: true });
-    buildRegistry(regDir, "desk-install", "---\nname: desk-install\n---\n# hi\n");
+    buildRegistry(regDir, [
+      {
+        name: "desk-install",
+        source: "owner/repo",
+        files: { "SKILL.md": "---\nname: desk-install\n---\n# hi\n" },
+      },
+    ]);
     _setRegistryDir(regDir);
+    t.after(() => _setRegistryDir(null));
 
     const desk = await startDesk(project, home);
     try {
@@ -501,10 +464,13 @@ describe("desk server", () => {
     }
   });
 
-  it("requires dashboard confirmation for the exact bundle with a warning or pending review", async () => {
+  it("requires dashboard confirmation for the exact bundle with a warning or pending review", async (t) => {
     const regDir = join(tmp.path, "registry");
-    buildRegistry(regDir, "example", "# Example");
+    buildRegistry(regDir, [
+      { name: "example", source: "owner/repo", files: { "SKILL.md": "# Example" } },
+    ]);
     _setRegistryDir(regDir);
+    t.after(() => _setRegistryDir(null));
     const entry = loadRegistry()!.skills.example;
     const desk = await startDesk(tmp.path, tmp.path);
     const install = (acceptedReviews?: string[]) =>
