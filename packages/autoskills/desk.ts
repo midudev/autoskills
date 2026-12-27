@@ -11,7 +11,6 @@ import type { AddressInfo } from "node:net";
 
 import { detectAgents, detectProjectsAsync } from "./lib.ts";
 import { projectReport } from "./manager.ts";
-import { changes } from "./changes.ts";
 import { changePlugin, claudePlugins, setSyncedSkills } from "./claude-settings.ts";
 import type { ClaudeRunner } from "./claude-settings.ts";
 import { renderMarkdown } from "./markdown.ts";
@@ -28,7 +27,7 @@ import {
   uninstallSkills,
 } from "./inventory.ts";
 import type { InventoryOptions } from "./inventory.ts";
-import { installAll, loadRegistry, securityCheckForSkillPath } from "./installer.ts";
+import { loadRegistry, securityCheckForSkillPath } from "./registry.ts";
 import { dim, green, log, yellow } from "./colors.ts";
 
 const DEFAULT_PORT = 4317;
@@ -357,6 +356,7 @@ function createDeskRequestListener(opts: DeskOptions, token: string) {
         }).skills.find((s) => s.name === name);
         if (!item || item.status !== "update")
           return json(res, 404, { error: "No update available" });
+        const { changes } = await import("./operations.ts");
         return json(res, 200, await changes(projectDir, item));
       }
       if (
@@ -454,6 +454,7 @@ function createDeskRequestListener(opts: DeskOptions, token: string) {
         }
         const agents =
           body.agents === undefined ? detectAgents(opts.homeDir) : strings(body.agents, "agents");
+        const { installAll } = await import("./operations.ts");
         const result = await installAll(
           skills.map((skill) => ({ skill, sources: [], installed: false })),
           agents,

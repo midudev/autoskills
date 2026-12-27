@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { digest, MAX_FILE_BYTES } from "./integrity.ts";
 import { manifestFiles, readRegistryFiles, verifyBundleHash } from "./registry-files.ts";
-import type { RegistryEntry } from "./installer.ts";
+import type { RegistryEntry } from "./registry.ts";
 
 // A single raw file already takes only one request.
 export const MIN_PACK_FILES = 2;

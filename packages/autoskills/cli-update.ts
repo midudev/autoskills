@@ -21,36 +21,6 @@ const DAY = 24 * 60 * 60 * 1000;
 const REGISTRY = "https://registry.npmjs.org";
 const STABLE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
-export function shouldCheckCliUpdate(
-  command: string,
-  flags: Set<string>,
-  tty: boolean,
-  env = process.env,
-) {
-  return (
-    tty &&
-    !env.CI &&
-    !env.NO_UPDATE_NOTIFIER &&
-    env.AUTOSKILLS_NO_UPDATE_CHECK !== "1" &&
-    env.npm_config_offline !== "true" &&
-    command !== "check" &&
-    ![
-      "--no-update-check",
-      "--yes",
-      "-y",
-      "--dry-run",
-      "--diff",
-      "--frozen-lockfile",
-      "--clear-cache",
-      "--help",
-      "-h",
-      "--version",
-      "-V",
-      "--json",
-    ].some((flag) => flags.has(flag))
-  );
-}
-
 function stableParts(version: string) {
   if (typeof version !== "string" || !STABLE.test(version)) return;
   const parts = version.split(".").map(Number);

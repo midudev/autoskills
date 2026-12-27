@@ -3,13 +3,9 @@ import { readRegularFile } from "./files.ts";
 import { join, relative } from "node:path";
 import { collectSkills, detectProjects, packageSection, parseSkillPath } from "./lib.ts";
 
-export const intents = {
-  performance: /perf|react-best-practices|next-cache|vite$|gsap-utils/,
-  accessibility: /accessibility|frontend-design/,
-  testing: /test|playwright|vitest|xunit|nunit|tunit/,
-  security: /security|defensive|twoFactor|emailAndPassword/,
-  migration: /migration|migrate|upgrade|adoption|refactor-module/,
-};
+import { intents, type Intent } from "./intents.ts";
+export { intents, type Intent } from "./intents.ts";
+
 // Pick the general-purpose guide explicitly where registry order is historical.
 const primary: Record<string, string | null> = {
   vue: "vue",
@@ -23,7 +19,6 @@ const primary: Record<string, string | null> = {
   numpy: null,
   "aspnet-minimal-api": null,
 };
-export type Intent = keyof typeof intents;
 export type Tier = "recommended" | "optional" | "specialized";
 export interface Suggestion {
   name: string;

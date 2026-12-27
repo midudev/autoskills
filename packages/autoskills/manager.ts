@@ -7,7 +7,7 @@ import {
   checkDrawer,
   type BundleChecks,
 } from "./integrity.ts";
-import { loadRegistry, securityCheckForEntry, type Registry } from "./installer.ts";
+import { loadRegistry, securityCheckForEntry, type Registry } from "./registry.ts";
 import { scanInstalledSkills, type InstalledSkill } from "./inventory.ts";
 import { recommend, type Intent } from "./recommendations.ts";
 import type { detectProjects } from "./lib.ts";

@@ -2,7 +2,8 @@ import { describe, it } from "node:test";
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { existsSync, readFileSync, realpathSync, statSync, utimesSync } from "node:fs";
 import { join } from "node:path";
-import { newerRelease, offerCliUpdate, shouldCheckCliUpdate } from "../cli-update.ts";
+import { shouldCheckCliUpdate } from "../cli.ts";
+import { newerRelease, offerCliUpdate } from "../cli-update.ts";
 import { useTmpDir, writeFile, writeJson } from "./helpers.ts";
 
 const day = 86_400_000;

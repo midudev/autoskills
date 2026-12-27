@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { securityCheckForEntry, verifyRegistryEntry } from "../installer.ts";
+import { securityCheckForEntry, verifyRegistryEntry } from "../registry.ts";
 import { readRegularFile } from "../files.ts";
 import { log, terminalText } from "../colors.ts";
 import { existsSync } from "node:fs";

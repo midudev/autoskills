@@ -1,6 +1,7 @@
 import { readRegularFile } from "./files.ts";
 import { join } from "node:path";
-import { loadRegistry, resolveBundle } from "./installer.ts";
+import { resolveBundle } from "./installer.ts";
+import { loadRegistry } from "./registry.ts";
 import { checkDrawer, inspectBundle } from "./integrity.ts";
 import type { Candidate } from "./manager.ts";
 

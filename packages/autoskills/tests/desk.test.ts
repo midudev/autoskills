@@ -8,8 +8,8 @@ import type { AddressInfo } from "node:net";
 
 import { createDeskServer } from "../desk.ts";
 import { skillIdForPath } from "../inventory.ts";
-import { _setRegistryDir, loadRegistry } from "../installer.ts";
-import type { RegistryEntry } from "../installer.ts";
+import { _setRegistryDir, loadRegistry } from "../registry.ts";
+import type { RegistryEntry } from "../registry.ts";
 import { useTmpDir, writeFile } from "./helpers.ts";
 
 function sha256(buf: string | Buffer): string {
