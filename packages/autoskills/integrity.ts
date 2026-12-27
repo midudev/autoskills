@@ -70,8 +70,10 @@ export function saveLock(dir: string, lock: Lock) {
 export function checkDrawer(dir: string, drawer: string) {
   for (const path of [join(dir, drawer), join(dir, drawer, "skills")]) {
     const stat = lstatSync(path, { throwIfNoEntry: false });
-    if (stat && !stat.isDirectory()) throw new Error("Unsafe skills directory: " + path);
+    if (!stat) return false;
+    if (!stat.isDirectory()) throw new Error("Unsafe skills directory: " + path);
   }
+  return true;
 }
 
 export function digest(data: Buffer | string) {

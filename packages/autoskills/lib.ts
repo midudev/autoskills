@@ -432,15 +432,29 @@ function detectTechnologiesInDir(
   const fileContentCache = new Map<string, string | null>();
   const existsCache = new Map<string, boolean>();
   const fileExtensionCache = new Map<string, boolean>();
+  // Skip absent config names in one pass. Confirm matches on disk for case-sensitive
+  // volumes, nested paths and dangling symlinks. Never reuse this index across scans.
+  let rootNames: Set<string> | undefined;
+  try {
+    rootNames = new Set(readdirSync(dir).map((name) => name.toLowerCase()));
+  } catch {
+    // A searchable directory may not be listable.
+  }
+
+  function hasConfig(file: string) {
+    if (rootNames && !rootNames.has(file.split("/", 1)[0].toLowerCase())) return false;
+    return cachedExists(join(dir, file));
+  }
 
   function cachedRead(filePath: string): string | null {
     if (fileContentCache.has(filePath)) return fileContentCache.get(filePath)!;
+    // Most projects have only a handful of the candidate manifests.
+    if (!cachedExists(filePath)) return null;
     let content: string | null = null;
     try {
       content = readFileSync(filePath, "utf-8");
     } catch {}
     fileContentCache.set(filePath, content);
-    if (content !== null) existsCache.set(filePath, true);
     return content;
   }
 
@@ -465,7 +479,7 @@ function detectTechnologiesInDir(
     }
 
     if (!found && tech.detect.configFiles) {
-      found = tech.detect.configFiles.some((f) => cachedExists(join(dir, f)));
+      found = tech.detect.configFiles.some(hasConfig);
     }
 
     if (!found && tech.detect.fileExtensions) {
@@ -531,19 +545,21 @@ export interface DetectResult {
   combos: ComboSkill[];
 }
 
-export function workspaceDirs(projectDir: string) {
+export function workspaceDirs(projectDir: string, preloaded?: PreloadedManifests) {
   const root = realpathSync(projectDir);
-  return [...new Set(resolveWorkspaces(projectDir))].filter((dir) => {
+  return [...new Set(resolveWorkspaces(projectDir, preloaded))].filter((dir) => {
     const rel = relative(root, realpathSync(dir));
     return rel && !isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep);
   });
 }
 
 export function detectProjects(projectDir: string) {
-  const dirs = [projectDir, ...workspaceDirs(projectDir)];
-  return dirs.map((dir) => {
-    const pkg = readPackageJson(dir);
-    const result = detectTechnologiesInDir(dir, { pkg, excluded: new Set(dirs.slice(1)) });
+  const rootPkg = readPackageJson(projectDir);
+  const workspaces = workspaceDirs(projectDir, { pkg: rootPkg });
+  const excluded = new Set(workspaces);
+  return [projectDir, ...workspaces].map((dir) => {
+    const pkg = dir === projectDir ? rootPkg : readPackageJson(dir);
+    const result = detectTechnologiesInDir(dir, { pkg, excluded });
     const detected = result.detected;
     const combos = detectCombos(detected.map((t) => t.id));
     return {

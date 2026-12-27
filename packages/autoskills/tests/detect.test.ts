@@ -199,6 +199,7 @@ describe("detectTechnologies", () => {
 
   it("detects Next.js from config file even without package", () => {
     writePackageJson(tmp.path);
+    ok(!detectTechnologies(tmp.path).detected.some((t) => t.id === "nextjs"));
     writeFile(tmp.path, "next.config.mjs", "export default {}");
     const { detected } = detectTechnologies(tmp.path);
     const ids = detected.map((t) => t.id);

@@ -45,7 +45,7 @@ export function projectReport(
 ) {
   const registry = loadRegistry();
   if (!registry) throw new Error("Missing skills registry");
-  checkDrawer(projectDir, ".agents");
+  const hasSharedDirectory = checkDrawer(projectDir, ".agents");
   const lock = readLock(projectDir);
   const { items, workspaces } = recommend(projectDir, intent);
   const local = inventory.filter((s) => s.scope === "project");
@@ -62,7 +62,7 @@ export function projectReport(
     let bundle: ReturnType<typeof inspectBundle> = null;
     let problem = "";
     try {
-      bundle = inspectBundle(path, verifyPortable);
+      if (hasSharedDirectory) bundle = inspectBundle(path, verifyPortable);
     } catch (err) {
       problem = (err as Error).message;
     }
