@@ -31,7 +31,7 @@
   ],
   "type": "module",
   "scripts": {
-    "build": "bun check && rm -rf dist && bun build ./main.ts --target=node --outdir=dist",
+    "build": "bun check && rm -rf dist && bun build ./main.ts --target=node --splitting --minify-syntax --minify-whitespace --outdir=dist",
     "test": "bun test --isolate --parallel --dots",
     "test:changed": "bun run test --changed",
     "test:watch": "bun run test --watch",

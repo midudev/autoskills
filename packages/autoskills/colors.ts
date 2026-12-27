@@ -1,3 +1,11 @@
+import { stripVTControlCharacters } from "node:util";
+
+// Sanitize a single value before adding our own styling. Keep raw values in
+// JSON and never strip the controls used for cursor movement by the menus.
+export function terminalText(text: string) {
+  return stripVTControlCharacters(text).replace(/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/gu, " ");
+}
+
 const noColor = "NO_COLOR" in process.env;
 const forceColor = process.env.FORCE_COLOR;
 const useColor =

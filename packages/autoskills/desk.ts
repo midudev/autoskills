@@ -164,7 +164,7 @@ function snapshot(opts: DeskOptions, compact: boolean) {
   const projectDir = resolve(opts.projectDir);
   checkDrawer(projectDir, ".agents");
   const inventory = scanInstalledSkills(inventoryOpts(opts), { includeFiles: !compact });
-  const report = projectReport(projectDir, undefined, inventory.skills);
+  const report = projectReport(projectDir, undefined, { inventory: inventory.skills });
   const desk = {
     projectDir,
     homeDir: inventory.homeDir,
@@ -325,7 +325,9 @@ export function createDeskRequestListener(opts: DeskOptions) {
       if (method === "POST" && path === "/api/changes") {
         const { name } = body;
         if (typeof name !== "string" || !name) throw new InvalidRequest("name required");
-        const item = projectReport(projectDir).skills.find((s) => s.name === name);
+        const item = projectReport(projectDir, undefined, { includeFiles: false }).skills.find(
+          (s) => s.name === name,
+        );
         if (!item || item.status !== "update")
           return json(res, 404, { error: "No update available" });
         return json(res, 200, await changes(projectDir, item));

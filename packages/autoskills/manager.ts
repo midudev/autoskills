@@ -1,7 +1,7 @@
 import { basename, join } from "node:path";
 import { readdirSync } from "node:fs";
 import { inspectBundle, lockedBundleHash, readLock, checkDrawer } from "./integrity.ts";
-import { loadRegistry, securityCheckForSkillPath } from "./installer.ts";
+import { loadRegistry, securityCheckForEntry } from "./installer.ts";
 import { scanInstalledSkills, type InstalledSkill } from "./inventory.ts";
 import { recommend, type Intent } from "./recommendations.ts";
 
@@ -39,7 +39,11 @@ export function contextReport(inventory: InstalledSkill[]) {
   };
 }
 
-export function projectReport(projectDir: string, intent?: Intent, inventory?: InstalledSkill[]) {
+export function projectReport(
+  projectDir: string,
+  intent?: Intent,
+  { inventory, includeFiles = true }: { inventory?: InstalledSkill[]; includeFiles?: boolean } = {},
+) {
   const registry = loadRegistry();
   if (!registry) throw new Error("Missing skills registry");
   const hasSharedDirectory = checkDrawer(projectDir, ".agents");
@@ -47,7 +51,7 @@ export function projectReport(projectDir: string, intent?: Intent, inventory?: I
   const { items, workspaces } = recommend(projectDir, intent);
   const local = inventory
     ? inventory.filter((s) => s.scope === "project")
-    : scanInstalledSkills({ projectDir, homeDir: projectDir }, { lock }).skills;
+    : scanInstalledSkills({ projectDir, homeDir: projectDir }, { lock, includeFiles }).skills;
   const placements = new Map<string, InstalledSkill[]>();
   for (const skill of local) {
     const name = basename(skill.path);
@@ -107,7 +111,7 @@ export function projectReport(projectDir: string, intent?: Intent, inventory?: I
               change: !bundle?.files[file] ? "added" : !entry.sha256[file] ? "deleted" : "changed",
             }))
         : [];
-    const security = securityCheckForSkillPath(entry.skillPath)!;
+    const security = securityCheckForEntry(name, entry);
     const canonical = copies.find((s) => s.drawer === ".agents");
     const allowedTools = canonical?.frontmatter["allowed-tools"];
     const networkHints = [

@@ -1,11 +1,30 @@
 import { describe, it } from "node:test";
-import { ok } from "node:assert/strict";
+import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { stripVTControlCharacters } from "node:util";
 import { useTmpDir, writePackageJson, writeFile, writeJson, addWorkspace } from "./helpers.ts";
 import { run } from "./run-cli.ts";
 
 describe("CLI", () => {
   const tmp = useTmpDir();
+
+  it("keeps terminal controls out of skill labels and preserves the data in JSON", async () => {
+    const name = "test\u001b[2Jvalue\u202efile";
+    writeFile(tmp.path, ".agents/skills/sample/SKILL.md", "---\nname: " + name + "\n---\nBody");
+    const output = await run(["context"], tmp.path);
+    ok(output.includes("testvalue file"), output);
+    ok(!output.includes("\u001b[2J") && !output.includes("\u202e"));
+    strictEqual(JSON.parse(await run(["context", "--json"], tmp.path)).entries[0].name, name);
+  });
+
+  it("retains unmanaged scripts for text audits and every JSON diagnostic", async () => {
+    writeFile(tmp.path, ".agents/skills/sample/SKILL.md", "# Sample");
+    writeFile(tmp.path, ".agents/skills/sample/scripts/task.sh", "# example");
+    ok((await run(["audit"], tmp.path)).includes("scripts/task.sh"));
+    for (const command of ["doctor", "check", "audit"]) {
+      const report = JSON.parse(await run([command, "--json"], tmp.path));
+      deepStrictEqual(report.unmanaged[0].scripts, ["scripts/task.sh"]);
+    }
+  });
 
   it("fits narrow terminals and keeps both token estimates visible", async () => {
     writePackageJson(tmp.path, { dependencies: { astro: "7.5.0", tailwindcss: "4.3.5" } });

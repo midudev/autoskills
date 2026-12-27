@@ -1,8 +1,5 @@
-import { resolve, dirname, join } from "node:path";
-import { existsSync, readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-
-import { createInterface } from "node:readline/promises";
+import { resolve, join } from "node:path";
+import { packageDir, VERSION } from "./package-info.ts";
 import { detectAgents, workspaceDirs, AGENT_FOLDER_MAP } from "./lib.ts";
 import { contextReport, projectReport, type Candidate, type Report } from "./manager.ts";
 import { intents, type Intent } from "./recommendations.ts";
@@ -17,7 +14,7 @@ import {
 import { changes } from "./changes.ts";
 import { checkDrawer, readLock } from "./integrity.ts";
 
-import { bold, dim, green, yellow, cyan, red, pink } from "./colors.ts";
+import { bold, dim, green, yellow, cyan, red, pink, terminalText } from "./colors.ts";
 import { printBanner, multiSelect, actionMenu, formatTime } from "./ui.ts";
 import { offerCliUpdate, shouldCheckCliUpdate } from "./cli-update.ts";
 import { clearAutoskillsCache, getAutoskillsCacheDir, installAll } from "./installer.ts";
@@ -34,21 +31,6 @@ import {
 } from "./terminal.ts";
 import { cleanupClaudeMd } from "./claude.ts";
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const { version: VERSION, packageDir } = (() => {
-  for (const base of [__dirname, resolve(__dirname, "..")]) {
-    const p = join(base, "package.json");
-    if (!existsSync(p)) continue;
-    try {
-      const pkg = JSON.parse(readFileSync(p, "utf-8"));
-      if (pkg.name === "autoskills" && typeof pkg.version === "string")
-        return { version: pkg.version, packageDir: base };
-    } catch {
-      // A source checkout and a compiled package have different layouts.
-    }
-  }
-  return { version: "0.0.0", packageDir: __dirname };
-})();
 const ISSUES_URL = "https://github.com/midudev/autoskills/issues";
 
 // ── CLI ──────────────────────────────────────────────────────
@@ -211,8 +193,7 @@ function parseArgs(argv: string[], cwd: string) {
     intent,
     port,
     names: [...new Set(names)],
-    agents: agents.length ? agents : detectAgents(),
-    agentsChosen: agents.length > 0,
+    requestedAgents: agents,
     flags,
   };
 }
@@ -411,6 +392,7 @@ function listInstalled(log: Log, library: LibrarySkill[]) {
 }
 
 async function ask(question: string) {
+  const { createInterface } = await import("node:readline/promises");
   const reader = createInterface({ input: process.stdin, output: process.stdout });
   try {
     return (await reader.question(question)).trim();
@@ -448,10 +430,7 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
 
 async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, json: boolean) {
   const tty = terminal && !json;
-  const { command, projectDir, port, agents, agentsChosen, intent, names, flags } = parseArgs(
-    argv,
-    cwd,
-  );
+  const { command, projectDir, port, requestedAgents, intent, names, flags } = parseArgs(argv, cwd);
   const dry = flags.has("--dry-run"),
     yes = flags.has("-y") || flags.has("--yes"),
     frozen = flags.has("--frozen-lockfile");
@@ -470,7 +449,7 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
       json
         ? JSON.stringify(result)
         : (result.removed ? "Cleared autoskills cache: " : "No autoskills cache found: ") +
-            result.cacheDir,
+            terminalText(result.cacheDir),
     );
   }
   async function ui() {
@@ -500,12 +479,15 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
     const context = contextReport(skills);
     return json ? log(JSON.stringify(context)) : contextView(log, { context });
   }
-  const report = projectReport(projectDir, intent);
+  const diagnostics = ["doctor", "check", "audit"].includes(command);
+  const report = projectReport(projectDir, intent, {
+    includeFiles: command === "audit" || (json && diagnostics),
+  });
   const { catalog, skills } = report;
   const recommendations = report.recommended.filter((s) => !flags.has("--minimal") || s.essential);
   report.counts.available = recommendations.filter((s) => s.status === "available").length;
   if (!json && !command) await printBanner(VERSION, log, tty);
-  if (["doctor", "check", "audit"].includes(command)) {
+  if (diagnostics) {
     const missing = recommendations
       .filter((s) => s.tier === "recommended" && s.status === "available")
       .map((s) => s.name);
@@ -640,9 +622,9 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
       diffs.push({ name: item.name, files });
       if (!json)
         for (const file of files) {
-          log(bold(item.name + "/" + file.file) + " · " + file.change);
+          log(bold(item.name + "/" + terminalText(file.file)) + " · " + file.change);
           for (const line of file.lines ?? [])
-            log((line.startsWith("+") ? green : red)(line.replace(/\p{Cc}/gu, " ")));
+            log((line.startsWith("+") ? green : red)(terminalText(line)));
           if (file.truncated) log(dim("… preview limited"));
         }
     }
@@ -650,6 +632,7 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
     if (!diffs.length) log("   No updates");
     return;
   }
+  const agents = requestedAgents.length ? requestedAgents : detectAgents();
   if (preview) {
     if (json)
       return log(
@@ -722,7 +705,7 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
     log(
       json
         ? JSON.stringify(result)
-        : `   Removed ${result.removed.length}. ${result.errors.map((e) => e.error).join(", ")}`,
+        : `   Removed ${result.removed.length}. ${result.errors.map((e) => terminalText(e.error)).join(", ")}`,
     );
     return result.errors.length ? 1 : 0;
   }
@@ -749,7 +732,7 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
     quiet: json,
     frozen,
     // Without an explicit --agent, an update must not bring back links the user removed.
-    keepAgents: !agentsChosen && !frozen && action !== "add",
+    keepAgents: !requestedAgents.length && !frozen && action !== "add",
     restore: action === "restore",
   });
   if (result.installed && !frozen && ["install", "apply"].includes(action))

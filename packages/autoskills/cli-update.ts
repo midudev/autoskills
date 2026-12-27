@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { cyan, dim, green, log, yellow } from "./colors.ts";
+import { cyan, dim, green, log, yellow, terminalText } from "./colors.ts";
 import { checkCacheDirectory } from "./cache.ts";
 import { responseBytes } from "./downloads.ts";
 
@@ -169,7 +169,7 @@ export function installAndRun(
       try {
         rmSync(temp, { recursive: true, force: true });
       } catch {
-        log(yellow("   Could not remove temporary directory " + temp));
+        log(yellow("   Could not remove temporary directory " + terminalText(temp)));
       }
     }
   }

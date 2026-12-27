@@ -1,12 +1,21 @@
 import { stripVTControlCharacters } from "node:util";
-import { bold, cyan, dim, gray, green, muted, red, yellow } from "./colors.ts";
+import {
+  bold,
+  cyan,
+  dim,
+  gray,
+  green,
+  muted,
+  red,
+  yellow,
+  terminalText as clean,
+} from "./colors.ts";
 import type { Candidate, Report } from "./manager.ts";
 
 type Log = (line?: string) => void;
 export const width = () => Math.min(120, (process.stdout.columns || 100) - 1);
 const size = (text: string) => [...stripVTControlCharacters(text)].length;
 const pad = (text: string, n: number) => text + " ".repeat(Math.max(0, n - size(text)));
-const clean = (text: string) => stripVTControlCharacters(text).replace(/\p{Cc}/gu, " ");
 const title = (text: string) => text[0].toUpperCase() + text.slice(1);
 
 export function wrapText(text: string, limit: number): string[] {

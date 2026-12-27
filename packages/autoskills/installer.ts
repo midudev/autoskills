@@ -14,7 +14,7 @@ import {
 
 import { dirname, join, relative, resolve } from "node:path";
 
-import { fileURLToPath } from "node:url";
+import { packageDir, VERSION } from "./package-info.ts";
 
 import { checkDrawer, inspectBundle, lockedBundleHash, readLock, saveLock } from "./integrity.ts";
 import { parseSkillPath } from "./lib.ts";
@@ -29,7 +29,18 @@ export { cachedBundle, getAutoskillsCacheDir, clearAutoskillsCache } from "./cac
 import { downloadFiles } from "./downloads.ts";
 import type { SkillEntry } from "./lib.ts";
 import { AGENT_FOLDER_MAP } from "./skills-map.ts";
-import { log, write, dim, green, cyan, red, HIDE_CURSOR, SHOW_CURSOR, SPINNER } from "./colors.ts";
+import {
+  log,
+  write,
+  dim,
+  green,
+  cyan,
+  red,
+  HIDE_CURSOR,
+  SHOW_CURSOR,
+  SPINNER,
+  terminalText,
+} from "./colors.ts";
 
 // ── Registry ─────────────────────────────────────────────────
 
@@ -65,43 +76,11 @@ export interface Registry {
   skills: Record<string, RegistryEntry>;
 }
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-
 let _cachedRegistry: Registry | null | undefined;
 let _cachedRegistryDir: string | null = null;
-let _cachedPackageVersion: string | null | undefined;
-
-function getPackageVersion(): string | null {
-  if (_cachedPackageVersion !== undefined) return _cachedPackageVersion;
-
-  const candidates = [join(__dirname, "package.json"), join(__dirname, "..", "package.json")];
-  for (const c of candidates) {
-    try {
-      const pkg = JSON.parse(readFileSync(c, "utf-8")) as { version?: unknown };
-      if (typeof pkg.version === "string" && pkg.version.length > 0) {
-        _cachedPackageVersion = pkg.version;
-        return _cachedPackageVersion;
-      }
-    } catch {
-      // Try the parent package when running a compiled bundle.
-    }
-  }
-
-  _cachedPackageVersion = null;
-  return _cachedPackageVersion;
-}
 
 export function getRegistryDir(): string {
-  if (_cachedRegistryDir) return _cachedRegistryDir;
-  const candidates = [join(__dirname, "skills-registry"), join(__dirname, "..", "skills-registry")];
-  for (const c of candidates) {
-    if (existsSync(join(c, "index.json"))) {
-      _cachedRegistryDir = c;
-      return c;
-    }
-  }
-  _cachedRegistryDir = candidates[0];
-  return _cachedRegistryDir;
+  return _cachedRegistryDir ?? join(packageDir, "skills-registry");
 }
 
 export function loadRegistry(): Registry | null {
@@ -188,13 +167,8 @@ function getRegistryRawBaseUrls(opts: InstallOptions): string[] {
   const configured = opts.registryBaseUrl || process.env.AUTOSKILLS_REGISTRY_BASE_URL;
   if (configured) return [configured.replace(/\/+$/, "")];
 
-  const version = getPackageVersion();
-  if (!version) {
-    throw new Error("could not resolve autoskills package version for registry download");
-  }
-
   return [
-    `${DEFAULT_REGISTRY_RAW_BASE_URL_PREFIX}/v${version}/packages/autoskills/skills-registry`,
+    `${DEFAULT_REGISTRY_RAW_BASE_URL_PREFIX}/v${VERSION}/packages/autoskills/skills-registry`,
     `${DEFAULT_REGISTRY_RAW_BASE_URL_PREFIX}/main/packages/autoskills/skills-registry`,
   ];
 }
@@ -203,7 +177,10 @@ function getInstallRegistryDir(opts: InstallOptions): string {
   return opts.registryDir || getRegistryDir();
 }
 
-function securityCheckForEntry(skillName: string, entry: RegistryEntry): InstallSecurityCheck {
+export function securityCheckForEntry(
+  skillName: string,
+  entry: RegistryEntry,
+): InstallSecurityCheck {
   if (
     !entry.review ||
     !["approved", "flagged"].includes(entry.review.status) ||
@@ -559,10 +536,10 @@ async function installAllVerbose(
   const securityChecks: InstallSecurityCheck[] = [];
 
   for (const { skill } of sorted) {
-    log(cyan(`   ◆ ${skill}`));
+    log(cyan(`   ◆ ${terminalText(skill)}`));
     const result = await installSkill(skill, agents, {
       ...opts,
-      onTrace: (message) => log(dim(`     ${message}`)),
+      onTrace: (message) => log(dim(`     ${terminalText(message)}`)),
     });
 
     if (result.success) {
@@ -570,7 +547,7 @@ async function installAllVerbose(
       installed++;
       if (result.securityCheck) securityChecks.push(result.securityCheck);
     } else {
-      log(red(`     ✘ failed`) + dim(` — ${result.output}`));
+      log(red(`     ✘ failed`) + dim(` — ${terminalText(result.output)}`));
       errors.push({
         name: skill,
         output: result.output,
@@ -607,11 +584,11 @@ async function installBatch(
       const result = await installSkill(skill, agents, opts);
 
       if (result.success) {
-        if (!opts.quiet && !onProgress) log(green(`   ✔ ${skill}`));
+        if (!opts.quiet && !onProgress) log(green(`   ✔ ${terminalText(skill)}`));
         installed++;
         if (result.securityCheck) securityChecks.push(result.securityCheck);
       } else {
-        if (!opts.quiet && !onProgress) log(red(`   ✘ ${skill}`) + dim(" — failed"));
+        if (!opts.quiet && !onProgress) log(red(`   ✘ ${terminalText(skill)}`) + dim(" — failed"));
         errors.push({
           name: skill,
           output: result.output,
