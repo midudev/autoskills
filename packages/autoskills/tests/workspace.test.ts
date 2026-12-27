@@ -1,6 +1,9 @@
 import { describe, it } from "node:test";
 import { ok, strictEqual, deepStrictEqual } from "node:assert/strict";
-import { resolveWorkspaces } from "../lib.ts";
+import { symlinkSync } from "node:fs";
+import { join } from "node:path";
+import { detectProjects, detectTechnologies, resolveWorkspaces } from "../lib.ts";
+import { recommend } from "../recommendations.ts";
 import { useTmpDir, writePackageJson, writeFile, writeJson, addWorkspace } from "./helpers.ts";
 
 describe("resolveWorkspaces", () => {
@@ -102,5 +105,56 @@ describe("resolveWorkspaces", () => {
   it("returns empty for empty workspaces array", () => {
     writePackageJson(tmp.path, { workspaces: [] });
     deepStrictEqual(resolveWorkspaces(tmp.path), []);
+  });
+
+  it("only scans real children, even with malformed patterns and linked parents", () => {
+    const root = join(tmp.path, "root");
+    addWorkspace(tmp.path, "root", {
+      workspaces: [null, 3, "../external/*", "linked/*", "linked/app", "packages/*", "missing"],
+    });
+    addWorkspace(root, "packages/actual");
+    addWorkspace(tmp.path, "external/app", { dependencies: { next: "16" } });
+    symlinkSync(join(tmp.path, "external"), join(root, "linked"), "junction");
+    deepStrictEqual(resolveWorkspaces(root), [join(root, "packages/actual")]);
+    ok(!detectTechnologies(root).detected.some((tech) => tech.id === "nextjs"));
+  });
+
+  it("refreshes Gradle modules and nested .NET projects without restarting", () => {
+    const ids = () => detectTechnologies(tmp.path).detected.map((tech) => tech.id);
+    deepStrictEqual(ids(), []);
+    writeFile(tmp.path, "settings.gradle.kts", 'include(":mobile:app")');
+    writeFile(tmp.path, "mobile/app/build.gradle.kts", 'id("com.android.application")');
+    writeFile(tmp.path, "api/Api.csproj", '<Project Sdk="Microsoft.NET.Sdk.Web" />');
+    const added = ids();
+    ok(added.includes("android"));
+    ok(added.includes("aspnetcore"));
+    writeFile(tmp.path, "settings.gradle.kts", "");
+    ok(!ids().includes("android"));
+  });
+
+  it("keeps .NET recommendations in the workspace that contains the project", () => {
+    writePackageJson(tmp.path, { workspaces: ["apps/*"] });
+    addWorkspace(tmp.path, "apps/service");
+    writeFile(tmp.path, "apps/service/Api.csproj", '<Project Sdk="Microsoft.NET.Sdk.Web" />');
+    const projects = detectProjects(tmp.path);
+    deepStrictEqual(
+      projects.map((p) => p.detected.some((tech) => tech.id === "aspnetcore")),
+      [false, true],
+    );
+  });
+
+  it("ignores external manifests and Gradle includes, while keeping local imports", () => {
+    const root = join(tmp.path, "root");
+    addWorkspace(tmp.path, "root", { dependencies: { react: "19" } });
+    writeFile(tmp.path, "external/build.gradle.kts", 'id("com.android.application")');
+    writeFile(root, "settings.gradle", "include '../external'");
+    symlinkSync(join(tmp.path, "external/build.gradle.kts"), join(root, "build.gradle.kts"));
+    writeFile(root, "src/app.tsx", 'import { useState } from "react"');
+    ok(!detectTechnologies(root).detected.some((tech) => tech.id === "android"));
+    ok(
+      [...recommend(root).items.values()].some((item) =>
+        item.reasons.includes("react 19 · imported"),
+      ),
+    );
   });
 });

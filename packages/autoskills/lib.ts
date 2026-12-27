@@ -1,8 +1,9 @@
-import { readFileSync, existsSync, readdirSync, realpathSync } from "node:fs";
-import { join, resolve, relative, isAbsolute, sep } from "node:path";
+import { existsSync, readdirSync, type Dirent } from "node:fs";
+import { join, resolve, isAbsolute } from "node:path";
+import { realChild, readRegularFile } from "./files.ts";
 import { homedir } from "node:os";
 
-import type { Technology, ComboSkill, ConfigFileContentBlock } from "./skills-map.ts";
+import type { Technology, ComboSkill } from "./skills-map.ts";
 
 export {
   SKILLS_MAP,
@@ -81,166 +82,86 @@ export function parseSettingsGradleModules(content: string): string[] {
   return modules;
 }
 
-const _gradleCache = new Map<string, string[]>();
-
-function gradleLayoutCandidatePaths(projectDir: string): string[] {
-  const cached = _gradleCache.get(projectDir);
-  if (cached) return cached;
-
-  const candidates: string[] = [];
-  const seen = new Set<string>();
-
-  function add(filePath: string): void {
-    if (!seen.has(filePath)) {
-      candidates.push(filePath);
-      seen.add(filePath);
-    }
-  }
-
-  for (const f of GRADLE_SCAN_ROOT_FILES) {
-    add(join(projectDir, f));
-  }
-  let entries: import("node:fs").Dirent[];
-  try {
-    entries = readdirSync(projectDir, { withFileTypes: true });
-  } catch {
-    entries = [];
-  }
-  for (const e of entries) {
-    if (!e.isDirectory() || e.name.startsWith(".") || SCAN_SKIP_DIRS.has(e.name)) continue;
-    for (const g of ["build.gradle.kts", "build.gradle"]) {
-      add(join(projectDir, e.name, g));
-    }
-  }
-
-  for (const settingsFile of ["settings.gradle.kts", "settings.gradle"]) {
-    const settingsPath = join(projectDir, settingsFile);
-    let content: string;
-    try {
-      content = readFileSync(settingsPath, "utf-8");
-    } catch {
-      continue;
-    }
-    for (const modulePath of parseSettingsGradleModules(content)) {
-      for (const g of ["build.gradle.kts", "build.gradle"]) {
-        add(join(projectDir, modulePath, g));
-      }
-    }
-    break;
-  }
-
-  _gradleCache.set(projectDir, candidates);
-  return candidates;
-}
-
-// ── .NET Scanning ────────────────────────────────────────────
-
-const _dotNetCache = new Map<string, string[]>();
-
-function dotNetLayoutCandidatePaths(projectDir: string): string[] {
-  const cached = _dotNetCache.get(projectDir);
-  if (cached) return cached;
-
-  const candidates: string[] = [];
-  const seen = new Set<string>();
-
-  function add(filePath: string): void {
-    if (!seen.has(filePath)) {
-      candidates.push(filePath);
-      seen.add(filePath);
-    }
-  }
-
-  for (const f of DOTNET_SCAN_ROOT_FILES) {
-    add(join(projectDir, f));
-  }
-
-  function scan(dir: string, depth: number): void {
-    if (depth > 4) return;
-    let entries: import("node:fs").Dirent[];
-    try {
-      entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-
-    for (const e of entries) {
-      if (e.isFile()) {
-        const lower = e.name.toLowerCase();
-        if (
-          lower.endsWith(".sln") ||
-          lower.endsWith(".slnx") ||
-          lower.endsWith(".csproj") ||
-          lower.endsWith(".fsproj") ||
-          lower.endsWith(".vbproj") ||
-          lower === "directory.build.props"
-        ) {
-          add(join(dir, e.name));
-        }
-      } else if (e.isDirectory() && !e.name.startsWith(".") && !SCAN_SKIP_DIRS.has(e.name)) {
-        scan(join(dir, e.name), depth + 1);
-      }
-    }
-  }
-
-  scan(projectDir, 0);
-
-  _dotNetCache.set(projectDir, candidates);
-  return candidates;
-}
-
-function resolveConfigFileContentPaths(
-  projectDir: string,
-  config: ConfigFileContentBlock,
-): string[] {
-  if (config.scanGradleLayout) {
-    return gradleLayoutCandidatePaths(projectDir);
-  }
-  if (config.scanDotNetLayout) {
-    return dotNetLayoutCandidatePaths(projectDir);
-  }
-  return (config.files || []).map((f) => join(projectDir, f));
-}
-
 // ── Project File Scanning ────────────────────────────────────
 
-function hasFileWithExtension(
-  projectDir: string,
-  extensions: string[],
-  maxDepth: number = 4,
-  excluded?: Set<string>,
-): boolean {
-  const normalized = new Set(
-    extensions.map((ext) => (ext.startsWith(".") ? ext : `.${ext}`).toLowerCase()),
-  );
-  const normalizedExtensions = [...normalized];
-
-  function scan(dir: string, depth: number): boolean {
-    let entries: import("node:fs").Dirent[];
-    try {
-      entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return false;
-    }
-
-    for (const entry of entries) {
-      if (entry.isFile()) {
-        const lowerName = entry.name.toLowerCase();
-        if (normalizedExtensions.some((ext) => lowerName.endsWith(ext))) return true;
-      } else if (entry.isDirectory() && depth < maxDepth) {
-        if (SCAN_SKIP_DIRS.has(entry.name) || entry.name.startsWith(".")) continue;
-        if (!excluded?.has(join(dir, entry.name)) && scan(join(dir, entry.name), depth + 1))
-          return true;
-      }
-    }
-
-    return false;
+function manifest(dir: string, file: string): string | null {
+  const path = join(dir, file);
+  if (!existsSync(path)) return null;
+  const target = realChild(dir, path);
+  if (!target) return null;
+  try {
+    return readRegularFile(target, 4 * 1024 * 1024).toString("utf8");
+  } catch {
+    return null;
   }
-
-  return scan(projectDir, 0);
 }
 
-// ── Frontend File Scanning ───────────────────────────────────
+function isWebFile(name: string) {
+  const dot = name.lastIndexOf(".");
+  return name.endsWith(".blade.php") || (dot >= 0 && WEB_FRONTEND_EXTENSIONS.has(name.slice(dot)));
+}
+
+function descend(entry: Dirent) {
+  return entry.isDirectory() && !entry.name.startsWith(".") && !SCAN_SKIP_DIRS.has(entry.name);
+}
+
+function entriesIn(dir: string) {
+  try {
+    return readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+}
+
+// Index only signals used by the detectors. Each directory is listed once per
+// project, and the next invocation (including a Desk refresh) sees new files.
+function projectFiles(dir: string, excluded?: Set<string>) {
+  const root = entriesIn(dir);
+  const names = root && new Set(root.map((entry) => entry.name.toLowerCase()));
+  const extensions = new Set<string>();
+  const dotNet = new Set(DOTNET_SCAN_ROOT_FILES);
+  const gradle = new Set(GRADLE_SCAN_ROOT_FILES);
+  const sources = new Map(["src", "server", "app"].map((name) => [name, [] as string[]]));
+  let frontend = false;
+
+  function visit(base: string, entries: Dirent[], depth: number, section?: string[]) {
+    for (const entry of entries) {
+      const name = entry.name;
+      // Preserve source evidence order and budget even when src is listed last.
+      if (section && section.length < 60) {
+        section.push(entry.isFile() && /\.[cm]?[jt]sx?$/.test(name) ? join(dir, base, name) : "");
+      }
+      if (entry.isFile()) {
+        const lower = name.toLowerCase();
+        const dot = lower.lastIndexOf(".");
+        if (dot >= 0) extensions.add(lower.slice(dot));
+        if (depth <= 3 && isWebFile(name)) frontend = true;
+        if (/\.(slnx?|[cf]sproj|vbproj)$/.test(lower) || lower === "directory.build.props") {
+          dotNet.add(join(base, name));
+        }
+        if (depth === 1 && (lower === "build.gradle" || lower === "build.gradle.kts")) {
+          gradle.add(join(base, lower));
+        }
+      } else if (depth < 4 && descend(entry)) {
+        const child = join(base, name);
+        const path = join(dir, child);
+        if (!excluded?.has(path)) {
+          visit(child, entriesIn(path) ?? [], depth + 1, depth ? section : sources.get(name));
+        }
+      }
+    }
+  }
+
+  visit("", root ?? [], 0);
+  return {
+    names,
+    extensions,
+    frontend,
+    gradle,
+    dotNet,
+    sourceFiles: [...sources.values()].flat().slice(0, 60).filter(Boolean),
+  };
+}
 
 export function hasWebFrontendFiles(
   projectDir: string,
@@ -248,30 +169,13 @@ export function hasWebFrontendFiles(
   excluded?: Set<string>,
 ): boolean {
   function scan(dir: string, depth: number): boolean {
-    let entries: import("node:fs").Dirent[];
-    try {
-      entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return false;
-    }
-
-    for (const entry of entries) {
-      if (entry.isFile()) {
-        const name = entry.name;
-        if (name.endsWith(".blade.php")) return true;
-
-        const dot = name.lastIndexOf(".");
-        if (dot !== -1 && WEB_FRONTEND_EXTENSIONS.has(name.slice(dot))) return true;
-      } else if (entry.isDirectory() && depth < maxDepth) {
-        if (SCAN_SKIP_DIRS.has(entry.name) || entry.name.startsWith(".")) continue;
-        if (!excluded?.has(join(dir, entry.name)) && scan(join(dir, entry.name), depth + 1))
-          return true;
-      }
-    }
-
-    return false;
+    if (excluded?.has(dir) && depth) return false;
+    return (entriesIn(dir) ?? []).some((entry) =>
+      entry.isFile()
+        ? isWebFile(entry.name)
+        : depth < maxDepth && descend(entry) && scan(join(dir, entry.name), depth + 1),
+    );
   }
-
   return scan(projectDir, 0);
 }
 
@@ -308,10 +212,12 @@ function parsePnpmWorkspaceYaml(content: string): string[] {
 function expandWorkspacePatterns(projectDir: string, patterns: string[]): string[] {
   const dirs: string[] = [];
 
-  for (const pattern of patterns) {
+  for (const pattern of new Set(patterns)) {
+    if (typeof pattern !== "string" || isAbsolute(pattern) || pattern.includes("\0")) continue;
     if (pattern.includes("*")) {
       const parent = join(projectDir, pattern.replace(/\/?\*.*$/, ""));
-      let entries: import("node:fs").Dirent[];
+      if (resolve(parent) !== resolve(projectDir) && !realChild(projectDir, parent)) continue;
+      let entries: Dirent[];
       try {
         entries = readdirSync(parent, { withFileTypes: true });
       } catch {
@@ -327,7 +233,7 @@ function expandWorkspacePatterns(projectDir: string, patterns: string[]): string
       }
     } else {
       const wsDir = join(projectDir, pattern);
-      if (existsSync(join(wsDir, "package.json"))) {
+      if (realChild(projectDir, wsDir) && existsSync(join(wsDir, "package.json"))) {
         dirs.push(wsDir);
       }
     }
@@ -341,17 +247,10 @@ interface PreloadedManifests {
 }
 
 export function resolveWorkspaces(projectDir: string, preloaded?: PreloadedManifests): string[] {
-  const pnpmPath = join(projectDir, "pnpm-workspace.yaml");
-  if (existsSync(pnpmPath)) {
-    try {
-      const content = readFileSync(pnpmPath, "utf-8");
-      const patterns = parsePnpmWorkspaceYaml(content);
-      if (patterns.length > 0) {
-        return expandWorkspacePatterns(projectDir, patterns).filter(
-          (d) => resolve(d) !== resolve(projectDir),
-        );
-      }
-    } catch {}
+  const pnpm = manifest(projectDir, "pnpm-workspace.yaml");
+  if (pnpm) {
+    const patterns = parsePnpmWorkspaceYaml(pnpm);
+    if (patterns.length) return expandWorkspacePatterns(projectDir, patterns);
   }
 
   const pkg = preloaded?.pkg !== undefined ? preloaded.pkg : readPackageJson(projectDir);
@@ -363,9 +262,7 @@ export function resolveWorkspaces(projectDir: string, preloaded?: PreloadedManif
         ? (ws as Record<string, string[]>).packages
         : null;
     if (patterns && patterns.length > 0) {
-      return expandWorkspacePatterns(projectDir, patterns).filter(
-        (d) => resolve(d) !== resolve(projectDir),
-      );
+      return expandWorkspacePatterns(projectDir, patterns);
     }
   }
 
@@ -375,26 +272,22 @@ export function resolveWorkspaces(projectDir: string, preloaded?: PreloadedManif
 // ── Detection ─────────────────────────────────────────────────
 
 export function readGemfile(dir: string): string[] {
-  const gemfilePath = join(dir, "Gemfile");
-  if (!existsSync(gemfilePath)) return [];
-
-  try {
-    const content = readFileSync(gemfilePath, "utf-8");
-    const gems: string[] = [];
-    const gemRegex = /^\s*gem\s+['"]([^'"]+)['"]/gm;
-    let match;
-    while ((match = gemRegex.exec(content)) !== null) {
-      gems.push(match[1]);
-    }
-    return gems;
-  } catch {
-    return [];
+  const content = manifest(dir, "Gemfile");
+  if (!content) return [];
+  const gems: string[] = [];
+  const gemRegex = /^\s*gem\s+['"]([^'"]+)['"]/gm;
+  let match;
+  while ((match = gemRegex.exec(content)) !== null) {
+    gems.push(match[1]);
   }
+  return gems;
 }
 
 export function readPackageJson(dir: string): Record<string, unknown> | null {
   try {
-    return JSON.parse(readFileSync(join(dir, "package.json"), "utf-8"));
+    const content = manifest(dir, "package.json");
+    const pkg = content ? JSON.parse(content) : null;
+    return pkg && typeof pkg === "object" && !Array.isArray(pkg) ? pkg : null;
   } catch {
     return null;
   }
@@ -404,8 +297,12 @@ export function getAllPackageNames(pkg: Record<string, unknown> | null): string[
   if (!pkg) return [];
 
   return [
-    ...Object.keys((pkg.dependencies as Record<string, string>) || {}),
-    ...Object.keys((pkg.devDependencies as Record<string, string>) || {}),
+    ...Object.keys(
+      pkg.dependencies && typeof pkg.dependencies === "object" ? pkg.dependencies : {},
+    ),
+    ...Object.keys(
+      pkg.devDependencies && typeof pkg.devDependencies === "object" ? pkg.devDependencies : {},
+    ),
   ];
 }
 
@@ -418,6 +315,7 @@ interface DetectInDirResult {
   detected: Technology[];
   isFrontendByPackages: boolean;
   isFrontendByFiles: boolean;
+  sourceFiles: string[];
 }
 
 function detectTechnologiesInDir(
@@ -430,39 +328,29 @@ function detectTechnologiesInDir(
   let gemNames: string[] | undefined;
   const detected: Technology[] = [];
   const fileContentCache = new Map<string, string | null>();
-  const existsCache = new Map<string, boolean>();
-  const fileExtensionCache = new Map<string, boolean>();
-  // Skip absent config names in one pass. Confirm matches on disk for case-sensitive
-  // volumes, nested paths and dangling symlinks. Never reuse this index across scans.
-  let rootNames: Set<string> | undefined;
-  try {
-    rootNames = new Set(readdirSync(dir).map((name) => name.toLowerCase()));
-  } catch {
-    // A searchable directory may not be listable.
+  const { names, extensions, frontend, gradle, dotNet, sourceFiles } = projectFiles(dir, excluded);
+
+  function possible(file: string) {
+    return !names || names.has(file.split(/[\\/]/, 1)[0].toLowerCase());
   }
 
   function hasConfig(file: string) {
-    if (rootNames && !rootNames.has(file.split("/", 1)[0].toLowerCase())) return false;
-    return cachedExists(join(dir, file));
+    return possible(file) && existsSync(join(dir, file));
   }
 
-  function cachedRead(filePath: string): string | null {
-    if (fileContentCache.has(filePath)) return fileContentCache.get(filePath)!;
-    // Most projects have only a handful of the candidate manifests.
-    if (!cachedExists(filePath)) return null;
-    let content: string | null = null;
-    try {
-      content = readFileSync(filePath, "utf-8");
-    } catch {}
-    fileContentCache.set(filePath, content);
-    return content;
+  function cachedRead(file: string): string | null {
+    if (!possible(file)) return null;
+    if (!fileContentCache.has(file)) fileContentCache.set(file, manifest(dir, file));
+    return fileContentCache.get(file)!;
   }
 
-  function cachedExists(filePath: string): boolean {
-    if (existsCache.has(filePath)) return existsCache.get(filePath)!;
-    const result = existsSync(filePath);
-    existsCache.set(filePath, result);
-    return result;
+  const settings = cachedRead("settings.gradle.kts") ?? cachedRead("settings.gradle");
+  if (settings) {
+    for (const module of parseSettingsGradleModules(settings)) {
+      if (isAbsolute(module) || module.split(/[\\/]/).includes("..")) continue;
+      gradle.add(join(module, "build.gradle.kts"));
+      gradle.add(join(module, "build.gradle"));
+    }
   }
 
   for (const tech of SKILLS_MAP) {
@@ -483,18 +371,11 @@ function detectTechnologiesInDir(
     }
 
     if (!found && tech.detect.fileExtensions) {
-      const key = tech.detect.fileExtensions.join("\0");
-      if (!fileExtensionCache.has(key)) {
-        fileExtensionCache.set(
-          key,
-          hasFileWithExtension(dir, tech.detect.fileExtensions, 4, excluded),
-        );
-      }
-      found = fileExtensionCache.get(key)!;
+      found = tech.detect.fileExtensions.some((ext) => extensions.has(ext.toLowerCase()));
     }
 
     if (!found && tech.detect.gems) {
-      if (gemNames === undefined) gemNames = readGemfile(dir);
+      if (gemNames === undefined) gemNames = possible("Gemfile") ? readGemfile(dir) : [];
       found = tech.detect.gems.some((g) => gemNames!.includes(g));
     }
 
@@ -503,7 +384,11 @@ function detectTechnologiesInDir(
         ? tech.detect.configFileContent
         : [tech.detect.configFileContent];
       for (const cfg of configs) {
-        const paths = resolveConfigFileContentPaths(dir, cfg);
+        const paths = cfg.scanGradleLayout
+          ? gradle
+          : cfg.scanDotNetLayout
+            ? dotNet
+            : (cfg.files ?? []);
         const { patterns } = cfg;
         for (const filePath of paths) {
           const content = cachedRead(filePath);
@@ -534,9 +419,9 @@ function detectTechnologiesInDir(
   }
 
   const isFrontendByPackages = allDepsArray.some((p) => FRONTEND_PACKAGES.has(p));
-  const isFrontendByFiles = isFrontendByPackages ? false : hasWebFrontendFiles(dir, 3, excluded);
+  const isFrontendByFiles = !isFrontendByPackages && frontend;
 
-  return { detected, isFrontendByPackages, isFrontendByFiles };
+  return { detected, isFrontendByPackages, isFrontendByFiles, sourceFiles };
 }
 
 export interface DetectResult {
@@ -546,11 +431,7 @@ export interface DetectResult {
 }
 
 export function workspaceDirs(projectDir: string, preloaded?: PreloadedManifests) {
-  const root = realpathSync(projectDir);
-  return [...new Set(resolveWorkspaces(projectDir, preloaded))].filter((dir) => {
-    const rel = relative(root, realpathSync(dir));
-    return rel && !isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep);
-  });
+  return [...new Set(resolveWorkspaces(projectDir, preloaded))];
 }
 
 export function detectProjects(projectDir: string) {
@@ -567,6 +448,7 @@ export function detectProjects(projectDir: string) {
       pkg,
       detected,
       combos,
+      sourceFiles: result.sourceFiles,
       isFrontend: result.isFrontendByPackages || result.isFrontendByFiles,
     };
   });
@@ -625,7 +507,7 @@ export function parseSkillPath(skill: string): ParsedSkillPath {
 
 export function getInstalledSkillNames(projectDir: string): Set<string> {
   try {
-    const lock = JSON.parse(readFileSync(join(projectDir, "skills-lock.json"), "utf-8"));
+    const lock = JSON.parse(manifest(projectDir, "skills-lock.json") ?? "null");
     if (lock?.skills && typeof lock.skills === "object") {
       return new Set(Object.keys(lock.skills));
     }

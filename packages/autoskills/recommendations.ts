@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { readRegularFile } from "./files.ts";
 import { join, relative } from "node:path";
 import { collectSkills, detectProjects, parseSkillPath } from "./lib.ts";
 
@@ -35,40 +36,17 @@ export interface Suggestion {
 }
 
 // Bounded, read-only evidence. Never import or execute the project's code.
-function sourceHints(dir: string) {
+function sourceHints(files: string[]) {
   const imports = new Set<string>();
-  let budget = 60;
-  function scan(base: string, depth: number) {
-    if (!budget || !existsSync(base)) return;
-    for (const file of readdirSync(base, { withFileTypes: true })) {
-      if (budget <= 0) break;
-      budget--;
-      const path = join(base, file.name);
-      if (
-        file.isDirectory() &&
-        depth &&
-        !file.name.startsWith(".") &&
-        !["node_modules", "dist", "build"].includes(file.name)
-      ) {
-        scan(path, depth - 1);
-      } else if (
-        file.isFile() &&
-        /\.[cm]?[jt]sx?$/.test(file.name) &&
-        statSync(path).size < 128000
-      ) {
-        const text = readFileSync(path, "utf8");
-        for (const m of text.matchAll(
-          /(?:\bfrom\s+|\b(?:require|import)\s*\(\s*|\bimport\s+)["']([^"']+)["']/g,
-        ))
-          imports.add(m[1]);
-      }
-    }
-  }
-  for (const path of ["src", "server", "app"]) {
+  for (const path of files) {
     try {
-      scan(join(dir, path), 3);
+      const text = readRegularFile(path, 127999).toString("utf8");
+      for (const m of text.matchAll(
+        /(?:\bfrom\s+|\b(?:require|import)\s*\(\s*|\bimport\s+)["']([^"']+)["']/g,
+      ))
+        imports.add(m[1]);
     } catch {
-      /* unreadable source is not evidence */
+      /* unreadable or oversized source is not evidence */
     }
   }
   return imports;
@@ -93,8 +71,10 @@ export function recommend(projectDir: string, intent?: Intent) {
     function major(name: string) {
       return Number(deps.get(name)?.match(/^[~^= ]*(\d+)/)?.[1]);
     }
-    const scripts = Object.values(pkg?.scripts ?? {}).join(" ");
-    const imports = sourceHints(dir);
+    const scripts = Object.values(pkg?.scripts ?? {})
+      .filter((value) => typeof value === "string")
+      .join(" ");
+    const imports = sourceHints(project.sourceFiles);
     const cf =
       deps.has("cf") ||
       existsSync(join(dir, "cloudflare.config.ts")) ||
@@ -174,13 +154,16 @@ export function recommend(projectDir: string, intent?: Intent) {
           ? dep + " " + deps.get(dep) + (directImport ? " · imported" : "")
           : (config ?? c.sources.join(" + "));
       const prev = items.get(name);
+      // Projects are visited once. Several recommendations can share this name.
+      const paths = prev?.workspaces ?? [];
+      if (paths.at(-1) !== path) paths.push(path);
       items.set(name, {
         name,
         skill: c.skill,
         tier: prev?.tier === "recommended" ? prev.tier : tier,
         essential: essential || !!prev?.essential || !!intent,
         sources: [...new Set([...(prev?.sources ?? []), ...c.sources])],
-        workspaces: [...new Set([...(prev?.workspaces ?? []), path])],
+        workspaces: paths,
         reasons: [...new Set([...(prev?.reasons ?? []), reason])],
       });
     }
