@@ -78,6 +78,8 @@ Maintainers sync upstream skills into the AutoSkills registry. When enabled, an 
 
 AutoSkills verifies downloaded files with SHA-256, stores shared copies under `.agents/skills` and records managed versions in `skills-lock.json`. Updates protect local edits and skills from other sources. A diff may download files to the cache. Restoring a previous version requires its verified local copy.
 
+The CLI can fetch a compressed bundle from `autoskills.sh` in one request. It checks every file against the manifest shipped with the CLI and falls back to individual registry files if the bundle is missing or invalid. See the [CLI guide](./packages/autoskills/README.md#downloads-and-cache) for mirror settings, offline use and size limits.
+
 A hash confirms file identity. Review the instructions and scripts yourself, especially for flagged skills. Expand the review notes in the web registry to see why a skill was flagged. A pending review means the registry review was skipped or is unavailable. The audit checks for common external commands and declared tools without executing them.
 
 ## Reproduce a team setup
@@ -103,6 +105,13 @@ bun run dev
 ```
 
 To regenerate `public/og.jpg`, run `bun run og` with the `agent-browser` CLI and its browser installed. Normal builds use the checked-in image.
+
+Build the static site and verify its content security policy and downloadable bundles before publishing the site.
+
+```sh
+bun run build
+bun scripts/validate-site.mjs
+```
 
 To build and test the CLI, run the following from the repository root.
 

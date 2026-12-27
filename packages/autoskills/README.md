@@ -56,6 +56,8 @@ npx autoskills context
 - **Audit** compares local files to the lock and shows registry reviews, script files, declared tools and possible external commands. Its checks are heuristic. Review instructions before trusting them.
 - **Context** estimates description and full instruction tokens separately, assuming four characters per token. Links to the same target count once. Actual usage depends on the agent.
 
+The dashboard listens on `127.0.0.1`. Open the URL printed in your terminal. It checks the host and browser origin, requires JSON for changes and applies one change at a time. Anyone with local access to that port can interact with the dashboard. Avoid forwarding it to other machines. Plugin changes require a Claude Code executable on your PATH outside the project.
+
 ## Update, restore or remove
 
 The dashboard warns you about links to files that no longer exist. Select **Clean up**, review the paths and confirm. AutoSkills rechecks each link and skips any that have been repaired.
@@ -101,6 +103,14 @@ Review the plan with `--dry-run`. Interactive installs ask for confirmation when
 - `--allow-pending` accepts bundles without a completed review for this command.
 
 Informational notes require no extra confirmation. File integrity checks always apply.
+
+### Downloads and cache
+
+The CLI first checks local registry files and the cache. For skills with eight or more files, the default registry can serve one compressed download at `https://autoskills.sh/bundles/v1/<bundleHash>.bin`. This request sends the bundle hash without credentials. The CLI takes paths from its own manifest and verifies each file before installation. If the bundle is unavailable or invalid, the CLI tries individual files from the matching GitHub release tag and then `main`, using the same hashes.
+
+- Set `AUTOSKILLS_REGISTRY_BASE_URL` to an HTTP or HTTPS directory containing `<skill>/<file>` to use a mirror. HTTPS is recommended. An explicit mirror bypasses the bundle service and GitHub fallback. The CLI never forwards GitHub tokens to custom mirrors or follows download redirects.
+- Set `AUTOSKILLS_CACHE_DIR` to a dedicated directory to override `~/.cache/autoskills/skills-registry`. Cached files are verified again on use. Keep the cache if you need older pins offline. The `--clear-cache` command stops if it finds unrelated entries.
+- Managed bundles allow up to 16 MiB per file, 128 MiB total, 10,000 files and directories combined and 64 directory levels. Compressed downloads are limited to 20 MiB and 32 MiB after decompression. The CLI limits project manifests to 4 MiB and lockfiles to 8 MiB. The dashboard previews up to 400,000 characters per document.
 
 ## Supported Technologies
 
