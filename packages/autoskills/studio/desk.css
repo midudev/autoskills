@@ -1,11 +1,13 @@
 @font-face {
   font-family: "Geist Mono";
+  font-display: swap;
   src: url(./fonts/GeistMono-Variable.woff2) format("woff2");
   font-weight: 100 900;
 }
 
 @font-face {
   font-family: "Geist";
+  font-display: swap;
   src: url(./fonts/Geist-Variable.woff2) format("woff2");
   font-weight: 100 900;
 }
@@ -327,6 +329,8 @@ main {
 }
 .row {
   display: grid;
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 64px;
   grid-template-columns: 40px minmax(0, 1fr) 48px;
 }
 .row.catalog {

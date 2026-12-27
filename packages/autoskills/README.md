@@ -10,8 +10,10 @@ Use Node.js 24 or newer. From your project root, preview the matches and then op
 
 ```sh
 npx autoskills --dry-run
-npx autoskills
+npx autoskills@latest
 ```
+
+The interactive menu prints a private dashboard link. Open it to review your skills while the menu stays open. Press `q` to stop the server. Choosing a terminal action also stops it. **Open dashboard** uses the same session and keeps it running until you press Ctrl+C. CI, piped commands, previews and unattended installs skip the automatic dashboard.
 
 The menu lets you review changes, apply recommendations, explore the catalog, run diagnostics or open the dashboard. Use the arrow keys or a number to highlight an action and press Enter to confirm. In the review list, press Space to toggle a skill, Esc to cancel, `n` to select new skills, `u` for updates or `r` to restore the default selection.
 
@@ -56,7 +58,7 @@ npx autoskills context
 - **Audit** compares local files to the lock and shows registry reviews, script files, declared tools and possible external commands. Its checks are heuristic. Review instructions before trusting them.
 - **Context** estimates description and full instruction tokens separately, assuming four characters per token. Links to the same target count once. Actual usage depends on the agent.
 
-The dashboard listens on `127.0.0.1`. Open the full link printed in your terminal. It contains a private session key that changes on each launch. Keep the link private and avoid forwarding the port. The dashboard checks the key, host and browser origin, requires JSON for changes and applies one change at a time. Plugin changes require a Claude Code executable on your PATH outside the project.
+The dashboard listens on `127.0.0.1` and prefers port `47831`. Override it with `--port` or `PORT`. If the port is busy, the system assigns a free one. Open the full link printed in your terminal. It contains a private session key that changes on each launch. Keep the link private and avoid forwarding the port. The dashboard checks the key, host and browser origin, requires JSON for changes and applies one change at a time. Plugin changes require a Claude Code executable on your PATH outside the project.
 
 ## Update, restore or remove
 

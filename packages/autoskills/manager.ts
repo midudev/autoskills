@@ -14,6 +14,10 @@ import type { detectProjects } from "./lib.ts";
 
 const scripts = /\.(?:[cm]?[jt]s|py|rb|sh|bash|ps1|cmd|bat|exe|pl|php|wasm)$/i;
 
+export function scriptFiles(files: string[]) {
+  return files.filter((file) => scripts.test(file));
+}
+
 function externalCommands(body: string) {
   const found = new Set<string>();
   const pattern = /(?:^|[\s`$])(curl|wget|npx|pnpm dlx|bunx|gh api)\s/gm;
@@ -54,6 +58,7 @@ export function contextReport(inventory: InstalledSkill[]) {
 }
 
 interface ReportOptions {
+  deferCatalogScripts?: boolean;
   inventory?: InstalledSkill[];
   includeFiles?: boolean;
   projects?: ReturnType<typeof detectProjects>;
@@ -94,6 +99,7 @@ export function projectReport(
   {
     inventory,
     includeFiles = true,
+    deferCatalogScripts = false,
     projects,
     targets,
     checks,
@@ -208,8 +214,8 @@ export function projectReport(
       previousHash: record?.previousHash,
       changedFiles,
       security,
-      scripts: entry.files.filter((f) => scripts.test(f)),
-      localScripts: Object.keys(bundle?.files ?? {}).filter((f) => scripts.test(f)),
+      scripts: deferCatalogScripts && status === "available" ? [] : scriptFiles(entry.files),
+      localScripts: scriptFiles(Object.keys(bundle?.files ?? {})),
       agents: [...new Set(copies.filter((s) => !s.broken).map((s) => s.agent))],
       sources: suggestion?.sources ?? [],
       workspaces: suggestion?.workspaces ?? [],
@@ -251,7 +257,7 @@ export function projectReport(
     .map((s) => ({
       name: s.name,
       agent: s.agent,
-      scripts: s.files.filter((f) => scripts.test(f)),
+      scripts: scriptFiles(s.files),
     }));
   return {
     catalog,

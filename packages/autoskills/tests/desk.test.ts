@@ -10,7 +10,7 @@ import { createDeskServer } from "../desk.ts";
 import { skillIdForPath } from "../inventory.ts";
 import { _setRegistryDir, loadRegistry } from "../installer.ts";
 import type { RegistryEntry } from "../installer.ts";
-import { useTmpDir, writeFile } from "./helpers.ts";
+import { addWorkspace, useTmpDir, writeFile, writePackageJson } from "./helpers.ts";
 
 function sha256(buf: string | Buffer): string {
   return createHash("sha256").update(buf).digest("hex");
@@ -34,6 +34,7 @@ function httpJson(
     host?: string;
     headers?: Record<string, string>;
     raw?: string;
+    chunkSize?: number;
   } = {},
 ): Promise<{ status: number; body: string; headers: IncomingHttpHeaders }> {
   return new Promise((resolve, reject) => {
@@ -48,9 +49,11 @@ function httpJson(
         headers: {
           Host: opts.host || target.host,
           Accept: "application/json",
-          ...(payload
-            ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) }
-            : {}),
+          ...(payload && opts.chunkSize
+            ? { "Content-Type": "application/json" }
+            : payload
+              ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) }
+              : {}),
           ...opts.headers,
         },
       },
@@ -67,7 +70,11 @@ function httpJson(
       },
     );
     req.on("error", reject);
-    if (payload) req.write(payload);
+    if (payload && opts.chunkSize) {
+      const bytes = Buffer.from(payload);
+      for (let i = 0; i < bytes.length; i += opts.chunkSize)
+        req.write(bytes.subarray(i, i + opts.chunkSize));
+    } else if (payload) req.write(payload);
     req.end();
   });
 }
@@ -158,6 +165,8 @@ describe("desk server", () => {
       match(page.body, /autoskills desk/);
       match(page.headers["content-security-policy"]!, /frame-ancestors 'none'/);
       match(page.headers["content-security-policy"]!, /script-src 'self'/);
+      match(page.headers["content-security-policy"]!, /worker-src 'none'/);
+      match(page.headers["permissions-policy"]!, /camera=\(\)/);
       equal(page.headers["referrer-policy"], "no-referrer");
 
       const snap = await desk.request(`/api/snapshot`);
@@ -188,6 +197,16 @@ describe("desk server", () => {
       const detail = await desk.request(`/api/skills/${skill.id}`);
       equal(detail.status, 200);
       match(JSON.parse(detail.body).body, /Hello/);
+      const preview = await desk.request(`/api/skills/${skill.id}?view=desk`);
+      const { id, files, html } = JSON.parse(detail.body);
+      deepStrictEqual(JSON.parse(preview.body), { id, files, html });
+      writeFile(project, ".agents/skills/desk-skill/guide.md", "# Guide");
+      writeFile(project, ".agents/skills/desk-skill/example.txt", "Example");
+      const path = `/api/skills/${skill.id}/file?view=desk&path=`;
+      const guide = JSON.parse((await desk.request(path + "guide.md")).body);
+      match(guide.html, /Guide/);
+      ok(!("content" in guide));
+      equal(JSON.parse((await desk.request(path + "example.txt")).body).content, "Example");
     } finally {
       await desk.close();
     }
@@ -200,6 +219,7 @@ describe("desk server", () => {
     const other = await startDesk(tmp.path, tmp.path);
     try {
       ok(desk.token !== other.token);
+      equal((await httpJson(desk.url + "/api/catalog?name=astro")).status, 401);
       for (const path of ["/", "/desk.js"]) {
         const page = await httpJson(desk.url + path);
         equal(page.status, 200);
@@ -228,6 +248,63 @@ describe("desk server", () => {
       equal((await desk.request("/api/snapshot")).status, 200);
     } finally {
       await Promise.all([desk.close(), other.close()]);
+    }
+  });
+
+  it("keeps review warnings in the summary and returns the same details on demand", async () => {
+    const desk = await startDesk(tmp.path, tmp.path);
+    try {
+      const full = await desk.request("/api/snapshot?view=desk");
+      const summary = await desk.request("/api/snapshot?view=summary");
+      equal(summary.status, 200);
+      ok(summary.body.length < full.body.length);
+      const items = JSON.parse(full.body).catalog;
+      const data = JSON.parse(summary.body);
+      equal(data.catalog.length, items.length);
+      for (const [i, item] of data.catalog.entries()) {
+        const original = items[i];
+        equal(item.name, original.name);
+        equal(item.registryHash, original.registryHash);
+        equal(item.security.status, original.security.status);
+        if (item.security.status !== "ok") deepStrictEqual(item.security, original.security);
+        ok(!("scripts" in item));
+      }
+      const sample = items.find((item: { scripts: string[] }) => item.scripts.length);
+      ok(sample);
+      const res = await desk.request("/api/catalog?name=" + encodeURIComponent(sample.name));
+      equal(res.status, 200);
+      equal(res.headers["cache-control"], "no-store");
+      const { registryHash, scripts, security } = sample;
+      deepStrictEqual(JSON.parse(res.body), { registryHash, scripts, security });
+      equal((await desk.request("/api/catalog?name=unknown-test-skill")).status, 404);
+    } finally {
+      await desk.close();
+    }
+  });
+
+  it("isolates overlapping views and refreshes the filesystem on the next request", async () => {
+    const project = join(tmp.path, "project");
+    mkdirSync(project);
+    writePackageJson(project, { workspaces: ["apps/*"] });
+    for (let i = 0; i < 16; i++) addWorkspace(project, "apps/site-" + i);
+    const desk = await startDesk(project, join(tmp.path, "home"));
+    try {
+      const view = "/api/snapshot?view=desk";
+      const [a, b, full] = await Promise.all([
+        desk.request(view),
+        desk.request(view),
+        desk.request("/api/snapshot"),
+      ]);
+      equal(a.status, 200);
+      equal(a.headers["cache-control"], "no-store");
+      equal(a.body, b.body);
+      ok(!("installed" in JSON.parse(a.body)));
+      deepStrictEqual(JSON.parse(full.body).installed, []);
+      writeFile(project, ".agents/skills/fresh/SKILL.md", "# Fresh");
+      const next = await desk.request(view);
+      equal(JSON.parse(next.body).library[0].name, "fresh");
+    } finally {
+      await desk.close();
     }
   });
 
@@ -287,6 +364,26 @@ describe("desk server", () => {
           .status,
         413,
       );
+      equal(
+        (
+          await desk.request(path, {
+            method,
+            body: { ids: [id], note: "é".repeat(500_000) },
+            chunkSize: 16381,
+          })
+        ).status,
+        413,
+      );
+      equal(
+        (
+          await desk.request(path, {
+            method,
+            body: { ids: [id, 1], note: "é".repeat(10) },
+            chunkSize: 1,
+          })
+        ).status,
+        400,
+      );
       for (const headers of [
         { Origin: "null" },
         { "Sec-Fetch-Site": "same-site" },
@@ -304,12 +401,16 @@ describe("desk server", () => {
   it("never serves linked assets outside the studio directory", async () => {
     const studioDir = join(tmp.path, "studio");
     writeFile(studioDir, "index.html", "test");
+    writeFile(studioDir, "unlisted.json", "{}");
+    writeFile(studioDir, "other.js", "test");
     writeFile(tmp.path, "outside.js", "unrelated");
     symlinkSync(join(tmp.path, "outside.js"), join(studioDir, "desk.js"));
     const server = createDeskServer({ projectDir: tmp.path, homeDir: tmp.path, studioDir });
     const url = await listen(server);
     try {
       equal((await httpJson(url + "/desk.js")).status, 404);
+      equal((await httpJson(url + "/unlisted.json")).status, 404);
+      equal((await httpJson(url + "/other.js")).status, 404);
       equal((await httpJson(url + "/")).status, 200);
     } finally {
       server.close();
@@ -465,6 +566,15 @@ describe("desk server", () => {
       equal((await install()).status, 409);
       entry.review.status = "flagged";
       equal((await install(["old-bundle"])).status, 409);
+      const unknownAgent = await desk.request("/api/install", {
+        method: "POST",
+        body: {
+          skills: [entry.skillPath],
+          agents: ["unknown"],
+          acceptedReviews: [entry.bundleHash],
+        },
+      });
+      equal(unknownAgent.status, 400);
       ok(!existsSync(join(tmp.path, "skills-lock.json")));
       const res = await install([entry.bundleHash]);
       equal(res.status, 200, res.body);

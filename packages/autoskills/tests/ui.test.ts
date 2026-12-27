@@ -1,5 +1,7 @@
 import { describe, it } from "node:test";
-import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
+import { join } from "node:path";
+import { createTmpDir, writeFile } from "./helpers.ts";
 
 // colors.ts binds process.stdout.write when it is imported, so the capture
 // hook has to be installed before loading ui.ts.
@@ -72,6 +74,73 @@ async function runSelect(
 }
 
 describe("actionMenu", () => {
+  it("prints a live private dashboard link and refreshes the terminal after a browser edit", async (t) => {
+    const { runCli } = await import("../cli.ts");
+    const { skillIdForPath } = await import("../inventory.ts");
+    const { startDesk } = await import("../desk.ts");
+    const cwd = createTmpDir(t);
+    writeFile(cwd, ".agents/skills/astro/SKILL.md", "# Local Astro");
+    const occupied = await startDesk({ projectDir: cwd, open: false });
+    const env = process.env;
+    process.env = {
+      ...env,
+      HOME: cwd,
+      USERPROFILE: cwd,
+      NO_COLOR: "1",
+      AUTOSKILLS_NO_UPDATE_CHECK: "1",
+      PORT: String(occupied.port),
+    };
+    delete process.env.CI;
+    const ready = Promise.withResolvers<void>();
+    const noop = () => process.stdin;
+    const restore = stub(process.stdin, {
+      isTTY: true,
+      setRawMode: noop,
+      resume: () => ready.resolve(),
+      pause: noop,
+      setEncoding: noop,
+    });
+    captured = [];
+    const output: string[] = [];
+    const result = runCli([], {
+      cwd,
+      tty: true,
+      log(line = "") {
+        output.push(stripAnsi(line));
+      },
+    });
+    try {
+      await Promise.race([ready.promise, result]);
+      const link = output.join("\n").match(/http:\/\/127\.0\.0\.1:\d+\/#session=[\w-]{43}/)?.[0];
+      ok(link);
+      const url = new URL(link);
+      ok(url.port !== String(occupied.port));
+      const headers = { Authorization: "Bearer " + url.hash.slice(9) };
+      const snapshot = await fetch(url.origin + "/api/snapshot", { headers });
+      strictEqual(snapshot.status, 200);
+      await snapshot.text();
+      const response = await fetch(url.origin + "/api/remove", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: [skillIdForPath(join(cwd, ".agents/skills/astro"))] }),
+      });
+      strictEqual(response.status, 200);
+      await response.text();
+      output.length = 0;
+      process.stdin.emit("data", "4\r");
+      strictEqual(await result, 0);
+      ok(!output.join("\n").includes("astro"));
+      await rejects(fetch(url.origin));
+    } finally {
+      process.stdin.emit("data", "q");
+      await result;
+      captured = null;
+      restore();
+      process.env = env;
+      await occupied.close();
+    }
+  });
+
   it("moves by number or arrows, confirms with Enter and allows cancellation", async () => {
     const noop = () => process.stdin;
     const restore = stub(process.stdin, {

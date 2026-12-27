@@ -20,7 +20,7 @@ Use Node.js 24 or newer. From the root of your project, preview what the CLI wou
 npx autoskills --dry-run
 ```
 
-Run `npx autoskills` for the interactive menu or `npx autoskills ui` for the local dashboard. The examples below use `autoskills` as shorthand for `npx autoskills`.
+Run `npx autoskills@latest` in your terminal. Follow the private dashboard link above the menu to review your skills in the browser, or choose an action in the terminal. Use `npx autoskills ui` to open the dashboard directly. The examples below use `autoskills` as shorthand for `npx autoskills`.
 
 ## Update the CLI
 

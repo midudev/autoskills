@@ -1,16 +1,18 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
+import { BoundedBytes } from "./bytes.ts";
 import { realChild, readRegularFile } from "./files.ts";
 import { checkDrawer, readLock } from "./integrity.ts";
 import { spawn } from "node:child_process";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { resolveTool, windowsCommand } from "./executables.ts";
-import { dirname, extname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AddressInfo } from "node:net";
 
-import { detectAgents, detectProjectsAsync } from "./lib.ts";
-import { projectReport } from "./manager.ts";
+import { AGENT_FOLDER_MAP, detectAgents, detectProjectsAsync } from "./lib.ts";
+import { projectReport, scriptFiles } from "./manager.ts";
 import { changes } from "./changes.ts";
 import { changePlugin, claudePlugins, setSyncedSkills } from "./claude-settings.ts";
 import type { ClaudeRunner } from "./claude-settings.ts";
@@ -29,25 +31,25 @@ import {
 } from "./inventory.ts";
 import type { InventoryOptions } from "./inventory.ts";
 import { installAll, loadRegistry, securityCheckForSkillPath } from "./installer.ts";
-import { dim, green, log, yellow } from "./colors.ts";
+import { bold, cyan, dim, log, yellow } from "./colors.ts";
 
-const DEFAULT_PORT = 4317;
+const DEFAULT_PORT = 47831;
 
 function resolveDeskPort(port?: number): number {
   if (port) return port;
-  const fromEnv = Number(process.env.PORT || DEFAULT_PORT);
-  return fromEnv > 0 ? fromEnv : DEFAULT_PORT;
+  const fromEnv = Number(process.env.PORT);
+  return Number.isInteger(fromEnv) && fromEnv > 0 && fromEnv <= 65535 ? fromEnv : DEFAULT_PORT;
 }
 const MAX_BODY_BYTES = 1_000_000;
-const MIME: Record<string, string> = {
-  ".html": "text/html; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  ".svg": "image/svg+xml",
-  ".woff2": "font/woff2",
-  ".json": "application/json; charset=utf-8",
-  ".txt": "text/plain; charset=utf-8",
-};
+const PUBLIC_ASSETS = new Map([
+  ["index.html", "text/html; charset=utf-8"],
+  ["desk.css", "text/css; charset=utf-8"],
+  ["desk.js", "text/javascript; charset=utf-8"],
+  ["fonts/Geist-Variable.woff2", "font/woff2"],
+  ["fonts/GeistMono-Variable.woff2", "font/woff2"],
+  ["fonts/LICENSE.txt", "text/plain; charset=utf-8"],
+]);
+const AGENTS = new Set(["universal", "codex", "cursor", ...Object.values(AGENT_FOLDER_MAP)]);
 
 export interface DeskOptions {
   projectDir: string;
@@ -55,6 +57,8 @@ export interface DeskOptions {
   port?: number;
   open?: boolean;
   studioDir?: string;
+  /** Invalidate the terminal's plan when a dashboard action may change it. */
+  onWrite?: () => void;
   /** Replaces the `claude` command in tests. */
   runClaude?: ClaudeRunner;
 }
@@ -83,11 +87,15 @@ function isLocalHost(host: string | undefined, port?: number): boolean {
 function securityHeaders(res: ServerResponse) {
   res.setHeader(
     "Content-Security-Policy",
-    "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   );
   res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
   res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
   res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader(
+    "Permissions-Policy",
+    "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+  );
   res.setHeader("X-Frame-Options", "DENY");
   res.setHeader("X-Content-Type-Options", "nosniff");
 }
@@ -124,10 +132,11 @@ class InvalidRequest extends Error {
 
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolveBody, reject) => {
-    const chunks: Buffer[] = [];
-    let size = 0;
+    const body = new BoundedBytes(MAX_BODY_BYTES);
+    let discarded = 0;
     function tooLarge() {
-      chunks.length = 0;
+      req.off("data", receive);
+      req.off("end", finish);
       req.resume();
       reject(new InvalidRequest("Request body too large", 413));
     }
@@ -136,16 +145,18 @@ function readBody(req: IncomingMessage): Promise<string> {
     // limit before replying so a normal client can finish its last write
     // and receive 413 instead of a connection reset.
     const oversized = Number(req.headers["content-length"]) > MAX_BODY_BYTES;
-    req.on("data", (chunk: Buffer) => {
-      if (size > MAX_BODY_BYTES) return;
-      size += chunk.length;
-      if (size > MAX_BODY_BYTES) return tooLarge();
-      if (!oversized) chunks.push(chunk);
-    });
-    req.on("end", () => {
-      if (oversized || size > MAX_BODY_BYTES) return tooLarge();
-      resolveBody(Buffer.concat(chunks, size).toString("utf8"));
-    });
+    function receive(chunk: Buffer) {
+      if (oversized) {
+        discarded += chunk.length;
+        if (discarded > MAX_BODY_BYTES) tooLarge();
+      } else if (!body.append(chunk)) tooLarge();
+    }
+    function finish() {
+      if (oversized) return tooLarge();
+      resolveBody(body.bytes().toString("utf8"));
+    }
+    req.on("data", receive);
+    req.on("end", finish);
   });
 }
 
@@ -166,7 +177,10 @@ function strings(value: unknown, key: string): string[] {
   return [...new Set<string>(value)];
 }
 
-async function snapshot(opts: DeskOptions, compact: boolean) {
+type View = "full" | "desk" | "summary";
+
+async function snapshot(opts: DeskOptions, view: View) {
+  const compact = view !== "full";
   const projectDir = resolve(opts.projectDir);
   checkDrawer(projectDir, ".agents");
   const projects = await detectProjectsAsync(projectDir);
@@ -175,6 +189,7 @@ async function snapshot(opts: DeskOptions, compact: boolean) {
   const report = projectReport(projectDir, undefined, {
     lock,
     inventory: inventory.skills,
+    deferCatalogScripts: view === "summary",
     projects,
   });
   const plugins = claudePlugins(inventory.homeDir, projectDir) ?? [];
@@ -206,20 +221,24 @@ async function snapshot(opts: DeskOptions, compact: boolean) {
           reasons,
           scripts,
           networkHints,
-        }) => ({
-          name,
-          skill,
-          source,
-          status,
-          managed,
-          commit,
-          registryHash,
-          security,
-          sources,
-          reasons,
-          scripts,
-          networkHints,
-        }),
+        }) => {
+          // Keep the entire review for anything that may require consent.
+          const lazy = view === "summary" && status === "available";
+          return {
+            name,
+            skill,
+            source,
+            status,
+            managed,
+            commit,
+            registryHash,
+            security: lazy && security.status === "ok" ? { status: security.status } : security,
+            sources,
+            reasons,
+            scripts: lazy ? undefined : scripts,
+            networkHints,
+          };
+        },
       ),
     };
   }
@@ -234,11 +253,9 @@ async function snapshot(opts: DeskOptions, compact: boolean) {
 
 function serveStatic(studioDir: string, urlPath: string, res: ServerResponse): void {
   const rel = urlPath === "/" ? "index.html" : urlPath.slice(1);
-  const type = MIME[extname(rel).toLowerCase()];
-  const path =
-    type &&
-    !rel.split(/[\\/]/).some((part) => part.startsWith(".")) &&
-    realChild(studioDir, resolve(studioDir, rel));
+  const type = PUBLIC_ASSETS.get(rel);
+  if (!type) return text(res, 404, "not found");
+  const path = realChild(studioDir, resolve(studioDir, rel));
   if (!path) return text(res, 404, "not found");
   try {
     const data = readRegularFile(path, 4 * 1024 * 1024);
@@ -253,10 +270,30 @@ function serveStatic(studioDir: string, urlPath: string, res: ServerResponse): v
   }
 }
 
+// Only simultaneous requests in this session share a scan. Discard its result
+// on completion and invalidate it on either side of a write.
+function snapshotReader(opts: DeskOptions) {
+  const pending = new Map<View, Promise<string>>();
+  function read(view: View) {
+    const active = pending.get(view);
+    if (active) return active;
+    const current = nextTurn()
+      .then(() => snapshot(opts, view))
+      .then((data) => JSON.stringify(data))
+      .finally(() => {
+        if (pending.get(view) === current) pending.delete(view);
+      });
+    pending.set(view, current);
+    return current;
+  }
+  return { read, invalidate: () => pending.clear() };
+}
+
 function createDeskRequestListener(opts: DeskOptions, token: string) {
   const studioDir = opts.studioDir || resolveStudioDir();
   const projectDir = resolve(opts.projectDir);
   const expected = Buffer.from("Bearer " + token);
+  const snapshots = snapshotReader(opts);
 
   let writing = false;
   return async function listener(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -302,15 +339,36 @@ function createDeskRequestListener(opts: DeskOptions, token: string) {
         }
       }
 
+      if (method === "POST" && !path.startsWith("/api/")) {
+        req.resume();
+        return text(res, 404, "not found");
+      }
       const body = method === "POST" ? await parseJsonBody(req) : {};
       if (method === "POST" && path !== "/api/changes") {
         if (writing)
           return json(res, 409, { error: "A change is in progress. Try again shortly." });
         writing = ownsWrite = true;
+        snapshots.invalidate();
       }
       if (method === "GET" && path === "/api/snapshot") {
-        json(res, 200, await snapshot(opts, url.searchParams.get("view") === "desk"));
+        const query = url.searchParams.get("view");
+        const view = query === "desk" || query === "summary" ? query : "full";
+        const payload = await snapshots.read(view);
+        if (!res.destroyed) text(res, 200, payload, "application/json; charset=utf-8");
         return;
+      }
+
+      if (method === "GET" && path === "/api/catalog") {
+        const name = url.searchParams.get("name");
+        const registry = loadRegistry();
+        if (!name || !registry || !Object.hasOwn(registry.skills, name))
+          return json(res, 404, { error: "Unknown registry skill" });
+        const entry = registry.skills[name];
+        return json(res, 200, {
+          registryHash: entry.bundleHash,
+          security: securityCheckForSkillPath(entry.skillPath),
+          scripts: scriptFiles(entry.files),
+        });
       }
 
       if (method === "GET" && path.startsWith("/api/skills/")) {
@@ -322,6 +380,8 @@ function createDeskRequestListener(opts: DeskOptions, token: string) {
           json(res, 400, { error: "missing skill id" });
           return;
         }
+        if (!/^[a-f0-9]{20}$/.test(id)) return json(res, 404, { error: "skill not found" });
+        const compact = url.searchParams.get("view") === "desk";
         if (fileToken === "file") {
           const rel = url.searchParams.get("path") || "";
           const file = readSkillFile(id, rel, inventoryOpts(opts));
@@ -329,12 +389,13 @@ function createDeskRequestListener(opts: DeskOptions, token: string) {
             json(res, 404, { error: "file not found" });
             return;
           }
+          const html = /\.(?:md|markdown)$/i.test(file.path)
+            ? renderMarkdown(parseFrontmatter(file.content).body, file.path, file.files)
+            : null;
           json(res, 200, {
             path: file.path,
-            content: file.content,
-            html: /\.(?:md|markdown)$/i.test(file.path)
-              ? renderMarkdown(parseFrontmatter(file.content).body, file.path, file.files)
-              : null,
+            content: compact && html !== null ? undefined : file.content,
+            html,
           });
           return;
         }
@@ -343,7 +404,8 @@ function createDeskRequestListener(opts: DeskOptions, token: string) {
           json(res, 404, { error: "skill not found" });
           return;
         }
-        json(res, 200, { ...detail, html: renderMarkdown(detail.body, "SKILL.md", detail.files) });
+        const html = renderMarkdown(detail.body, "SKILL.md", detail.files);
+        json(res, 200, compact ? { id, files: detail.files, html } : { ...detail, html });
         return;
       }
 
@@ -454,6 +516,7 @@ function createDeskRequestListener(opts: DeskOptions, token: string) {
         }
         const agents =
           body.agents === undefined ? detectAgents(opts.homeDir) : strings(body.agents, "agents");
+        if (agents.some((agent) => !AGENTS.has(agent))) throw new InvalidRequest("Unknown agent");
         const result = await installAll(
           skills.map((skill) => ({ skill, sources: [], installed: false })),
           agents,
@@ -474,7 +537,11 @@ function createDeskRequestListener(opts: DeskOptions, token: string) {
       if (status === 413) res.shouldKeepAlive = false;
       json(res, status, { error: (err as Error).message || "internal error" });
     } finally {
-      if (ownsWrite) writing = false;
+      if (ownsWrite) {
+        writing = false;
+        snapshots.invalidate();
+        opts.onWrite?.();
+      }
     }
   };
 }
@@ -485,6 +552,8 @@ export function createDeskServer(opts: DeskOptions) {
     { headersTimeout: 10000, requestTimeout: 15000, maxHeaderSize: 16384 },
     createDeskRequestListener(opts, token),
   );
+  // Keep the aggregate request budget bounded across tabs and idle connections.
+  server.maxConnections = 64;
   // The fragment never enters the HTTP request or the static page.
   return Object.assign(server, {
     deskUrl() {
@@ -510,47 +579,47 @@ function openBrowser(url: string, projectDir: string): void {
   child.unref();
 }
 
-export async function startDesk(opts: DeskOptions): Promise<{
+export interface RunningDesk {
   url: string;
   port: number;
   close: () => Promise<void>;
-}> {
+}
+
+function launchBrowser(opts: DeskOptions, url: string) {
+  if (opts.open === false || process.env.AUTOSKILLS_UI_NO_OPEN === "1") return;
+  try {
+    openBrowser(url, opts.projectDir);
+  } catch {
+    // The URL is also printed in the terminal.
+  }
+}
+
+export async function startDesk(opts: DeskOptions): Promise<RunningDesk> {
   const requested = resolveDeskPort(opts.port);
   const server = createDeskServer(opts);
 
   const listen = (port: number): Promise<number> =>
     new Promise((resolveListen, reject) => {
-      const onError = (err: NodeJS.ErrnoException) => {
+      const onReady = () => {
         server.off("error", onError);
+        resolveListen((server.address() as AddressInfo).port);
+      };
+      const onError = (err: NodeJS.ErrnoException) => {
+        server.off("listening", onReady);
         reject(err);
       };
       server.once("error", onError);
-      server.listen(port, "127.0.0.1", () => {
-        server.off("error", onError);
-        resolveListen((server.address() as AddressInfo).port);
-      });
+      server.listen(port, "127.0.0.1", onReady);
     });
 
-  let port = requested;
-  for (let attempt = 0; attempt < 12; attempt++) {
-    try {
-      port = await listen(requested + attempt);
-      break;
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code !== "EADDRINUSE" || attempt === 11) throw err;
-    }
-  }
+  // Binding to zero lets the OS reserve a free port without a check/bind race.
+  const port = await listen(requested).catch((err: NodeJS.ErrnoException) => {
+    if (err.code !== "EADDRINUSE" && err.code !== "EACCES") throw err;
+    return listen(0);
+  });
 
   const url = server.deskUrl();
-  const shouldOpen = opts.open !== false && process.env.AUTOSKILLS_UI_NO_OPEN !== "1";
-  if (shouldOpen) {
-    try {
-      openBrowser(url, opts.projectDir);
-    } catch {
-      // The URL is also printed in the terminal.
-    }
-  }
+  launchBrowser(opts, url);
 
   return {
     url,
@@ -562,15 +631,22 @@ export async function startDesk(opts: DeskOptions): Promise<{
   };
 }
 
-export async function runDesk(opts: DeskOptions): Promise<void> {
-  const { url, port } = await startDesk(opts);
-  log();
-  log(green("   ◆ ") + "Local skills desk");
-  log(dim(`   ${url}`));
-  if (port !== resolveDeskPort(opts.port)) {
-    log(yellow("   Port was busy; bound to the next free one."));
+export function printDeskLink(desk: RunningDesk, print: typeof log) {
+  print("  " + bold("Dashboard") + dim(" · private local link"));
+  print("  " + cyan(desk.url));
+  print();
+}
+
+export async function runDesk(opts: DeskOptions, active?: RunningDesk, print = log): Promise<void> {
+  const desk = active ?? (await startDesk(opts));
+  if (active) launchBrowser(opts, active.url);
+  else {
+    print();
+    printDeskLink(desk, print);
   }
-  log(dim("   Listening on 127.0.0.1 only. Press Ctrl+C to stop."));
-  log();
+  if (desk.port !== resolveDeskPort(opts.port))
+    print(yellow("  Preferred port unavailable. Using a free port."));
+  print(dim("  Listening on 127.0.0.1 only. Press Ctrl+C to stop."));
+  print();
   await new Promise(() => {});
 }

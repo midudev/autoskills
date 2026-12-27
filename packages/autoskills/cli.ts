@@ -30,6 +30,7 @@ import {
   wrapText,
 } from "./terminal.ts";
 import { cleanupClaudeMd } from "./claude.ts";
+import type { RunningDesk } from "./desk.ts";
 
 const ISSUES_URL = "https://github.com/midudev/autoskills/issues";
 
@@ -60,7 +61,7 @@ type Log = CliOptions["log"];
 function showHelp(log: Log) {
   const help = `
 
-    npx autoskills                       Review the project and choose changes
+    npx autoskills                       Review skills in the terminal or local dashboard
     npx autoskills doctor                Diagnose installation and recommendations
     npx autoskills check --json          Check project drift in CI
     npx autoskills audit                 Inspect hashes, scripts and registry reviews
@@ -452,14 +453,11 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
             terminalText(result.cacheDir),
     );
   }
-  async function ui() {
+  const deskOptions = { projectDir, port, open: !flags.has("--no-open") };
+  async function ui(active?: RunningDesk) {
     if (json || dry) throw new Error("ui requires a live server without --json or --dry-run");
     const { runDesk } = await import("./desk.ts");
-    await runDesk({
-      projectDir,
-      port,
-      open: !flags.has("--no-open") && process.env.AUTOSKILLS_UI_NO_OPEN !== "1",
-    });
+    await runDesk(deskOptions, active, log);
   }
   if (command === "ui") return ui();
   if (command === "list") {
@@ -491,13 +489,14 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
   // The text overview includes totals for every installed skill. A JSON
   // installation plan only returns its candidates, even in a large project.
   const onlySuggestions = json && (command === "" || command === "install");
-  const report = projectReport(projectDir, intent, {
+  const projects = needsEvidence ? await detectProjectsAsync(projectDir) : [];
+  let report = projectReport(projectDir, intent, {
     lock: frozenLock,
     checks,
     // Locked operations use the canonical directory and the lock. The installer
     // validates agent destinations itself, right before publishing changes.
     inventory: !needsEvidence && command !== "add" ? [] : undefined,
-    projects: needsEvidence ? await detectProjectsAsync(projectDir) : [],
+    projects,
     targets: direct
       ? names.length
         ? new Set(names)
@@ -509,8 +508,7 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
         : undefined,
     includeFiles: command === "audit" || (json && diagnostics),
   });
-  const { catalog, skills } = report;
-  const recommendations = report.recommended.filter((s) => !flags.has("--minimal") || s.essential);
+  let recommendations = report.recommended.filter((s) => !flags.has("--minimal") || s.essential);
   report.counts.available = recommendations.filter((s) => s.status === "available").length;
   if (!json && !command) await printBanner(VERSION, log, tty);
   if (diagnostics) {
@@ -550,13 +548,43 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
       "Run diagnostics",
       "Open dashboard",
     ];
-    const answer = await actionMenu(actions);
-    if (answer === "5") return ui();
+    let active: RunningDesk | undefined;
+    let changed = false;
+    let answer: string;
+    if (!process.env.CI) {
+      try {
+        const { startDesk, printDeskLink } = await import("./desk.ts");
+        active = await startDesk({
+          projectDir,
+          port,
+          open: false,
+          onWrite: () => {
+            changed = true;
+          },
+        });
+        printDeskLink(active, log);
+      } catch {
+        log(yellow("  Dashboard unavailable. You can still review skills here."));
+      }
+    }
+    try {
+      answer = await actionMenu(actions);
+      if (answer === "5") return await ui(active);
+    } finally {
+      await active?.close();
+    }
+    if (answer === "q") return;
+    // Reuse stack detection, but refresh the inventory after a browser edit.
+    if (changed) {
+      report = projectReport(projectDir, intent, { projects, includeFiles: false });
+      recommendations = report.recommended;
+    }
     if (answer === "4") return diagnose(log, report, false, verbose, false);
     if (answer === "3") action = "search";
     else if (answer === "2") action = "apply";
     else if (answer && answer !== "1") return;
   }
+  const { catalog, skills } = report;
   const lookup = (name: string) => {
     const item = catalog.find((c) => c.name === name || c.skill === name);
     if (!item) throw new Error("Unknown registry skill: " + name);

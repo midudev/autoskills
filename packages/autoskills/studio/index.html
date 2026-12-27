@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
     <title>autoskills desk</title>
+    <script src="/desk.js" type="module"></script>
     <link
       rel="preload"
       href="/fonts/Geist-Variable.woff2"
@@ -36,8 +37,8 @@
           <h1 id="title">Loading skills…</h1>
           <p id="summary"></p>
         </div>
-        <select id="agent" aria-label="Agent"></select>
-        <label class="search">
+        <select id="agent" aria-label="Agent" hidden></select>
+        <label class="search" hidden>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <circle cx="10" cy="10" r="7" />
             <path d="m15 15 6 6" />
@@ -63,7 +64,5 @@
       </form>
     </dialog>
     <p id="status" class="status" role="status"></p>
-
-    <script src="/desk.js" type="module"></script>
   </body>
 </html>

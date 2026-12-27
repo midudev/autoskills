@@ -1,5 +1,7 @@
 const $ = (selector) => document.querySelector(selector);
 
+const session = deskSession();
+
 const state = {
   data: null,
   filter: "home", // home | all | project | system | plugins | discover | agent:<drawer>
@@ -14,6 +16,12 @@ const state = {
   busy: false,
 };
 
+// Start the authenticated scan while the browser initializes formatters and controls.
+reload().catch((error) => {
+  $("#title").textContent = "Could not read your skills";
+  $("#summary").textContent = error.message;
+});
+
 // ── Helpers ──────────────────────────────────────────────────
 
 const escapeHtml = (value) =>
@@ -22,7 +30,7 @@ const escapeHtml = (value) =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
-const number = (value) => value.toLocaleString("en-US");
+const number = new Intl.NumberFormat("en-US").format;
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const plural = (n, word) => `${number(n)} ${word}${n === 1 ? "" : "s"}`;
 const breakable = (path) => escapeHtml(path).replaceAll(/[/\\]/g, "$&<wbr>");
@@ -52,7 +60,6 @@ function deskSession() {
   return history.state?.token;
 }
 
-const session = deskSession();
 window.addEventListener("hashchange", () => {
   // Pasting the full CLI link into an already open tab only changes the
   // fragment. In-page links such as #list should retain the current session.
@@ -60,11 +67,12 @@ window.addEventListener("hashchange", () => {
   else if (session) history.replaceState({ token: session }, "");
 });
 
-async function api(path, body) {
+async function api(path, body, signal) {
   if (!session) throw new Error("Open the full dashboard link from your terminal.");
   const headers = { Authorization: "Bearer " + session };
   if (body) headers["Content-Type"] = "application/json";
   const res = await fetch(path, {
+    signal,
     method: body ? "POST" : "GET",
     headers,
     body: body && JSON.stringify(body),
@@ -101,29 +109,13 @@ function recordOf(skill) {
   return record?.managed ? record : undefined;
 }
 
-function inFilter(skill, filter) {
-  if (filter === "all") return true;
-  if (filter === "plugins") return !!skill.plugin;
-  if (filter.startsWith("agent:")) {
-    const agent = state.data.agentsByDrawer.get(filter.slice(6));
-    return !!agent && reaches(skill, agent);
-  }
-  return !skill.plugin && skill.scope === filter;
-}
-
-const matches = (...fields) =>
-  fields.join(" ").toLowerCase().includes(state.query.trim().toLowerCase());
-
-function visibleSkills() {
+function visibleSkills(query = state.query.trim().toLowerCase()) {
   const { key, direction } = state.sort;
-  const skills = state.data.library.filter(
-    (s) =>
-      inFilter(s, state.filter) &&
-      matches(s.name, s.description, s.plugin || "", s.origin.creator || ""),
-  );
+  const group = state.data.groups.get(state.filter) ?? [];
+  const skills = query ? group.filter((s) => s.search.includes(query)) : group;
   // The library already comes sorted by name.
   if (key === "name") return direction > 0 ? skills : skills.toReversed();
-  return skills.sort((a, b) => direction * (a.tokens[key] - b.tokens[key]));
+  return skills.toSorted((a, b) => direction * (a.tokens[key] - b.tokens[key]));
 }
 
 const selectedSkill = () => state.data.byId.get(state.selected);
@@ -165,7 +157,7 @@ function render() {
 
 function renderNav() {
   const { agentTargets, catalog } = state.data;
-  const count = (filter) => state.data.counts.get(filter) || 0;
+  const count = (filter) => state.data.groups.get(filter)?.length || 0;
   const item = (filter, label, n) =>
     `<li><button data-key="nav:${escapeHtml(filter)}" data-filter="${escapeHtml(filter)}"
       ${state.filter === filter ? 'aria-current="page"' : ""}>
@@ -329,7 +321,22 @@ function syncedSection(skills) {
     <ul>${skills.map(skillRow).join("")}</ul></section>`;
 }
 
-function skillRow(skill) {
+// Rows depend on one immutable snapshot plus selection state. Only reuse the
+// neutral markup. A refresh creates new records and releases the old cache.
+function cachedRow(render, key) {
+  const rows = new WeakMap();
+  return (item) => {
+    if (item[key] === state.selected || state.checked.has(item[key])) return render(item);
+    let html = rows.get(item);
+    if (html === undefined) {
+      html = render(item);
+      rows.set(item, html);
+    }
+    return html;
+  };
+}
+
+const skillRow = cachedRow((skill) => {
   const badge = badgeOf(skill);
   const id = escapeHtml(skill.id);
   return `<li class="row ${skill.enabled ? "" : "off"}" ${state.selected === skill.id ? "data-selected" : ""}>
@@ -348,7 +355,7 @@ function skillRow(skill) {
       ${tokenCell(skill, "instructions", "when used")}
     </button>
     ${skill.plugin === "claude.ai" ? syncedSwitch(skill) : skill.plugin ? "<span></span>" : removeButton(skill)}</li>`;
-}
+}, "id");
 
 /** Why a skill is recommended, like "For Bun, found in bun.lock". */
 function reasonText(item) {
@@ -360,7 +367,7 @@ function reasonText(item) {
   );
 }
 
-function catalogRow(item) {
+const catalogRow = cachedRow((item) => {
   const name = escapeHtml(item.name);
   const installed = item.status !== "available";
   const review = { warning: "Has warnings", pending: "Not reviewed" }[item.security.status];
@@ -374,7 +381,7 @@ function catalogRow(item) {
         ? `<span class="fixed">Installed</span>`
         : `<button class="btn" data-key="install:${name}" data-install="${name}" aria-label="Install ${name}">Install</button>`
     }</li>`;
-}
+}, "name");
 
 const section = (title, rows) =>
   rows.length
@@ -514,12 +521,13 @@ function highlightSource(id) {
 }
 
 function renderList() {
+  const query = state.query.trim().toLowerCase();
   let html;
   if (state.filter === "home") {
     renderHead([]);
     html = homeHtml();
   } else if (state.filter === "discover") {
-    const found = (item) => matches(item.name, item.skill, item.sources.join(" "));
+    const found = (item) => item.search.includes(query);
     const suggested = suggestions().filter(found);
     const featured = new Set(suggested);
     const rest = state.data.catalog.filter((i) => !featured.has(i) && found(i));
@@ -528,17 +536,14 @@ function renderList() {
       section("Recommended for this project", suggested.map(catalogRow)) +
       section("Everything else", rest.map(catalogRow));
   } else {
-    const skills = visibleSkills();
-    renderHead(state.data.library.filter((s) => inFilter(s, state.filter)));
+    const skills = visibleSkills(query);
+    renderHead(state.data.groups.get(state.filter) ?? []);
     const rows = (test) => skills.filter(test).map(skillRow);
     html =
       (state.filter === "plugins"
         ? section(
             "Plugins",
-            state.data.plugins
-              .filter((p) => matches(p.name, p.source))
-              .toSorted((a, b) => a.name.localeCompare(b.name))
-              .map(pluginRow),
+            state.data.plugins.filter((p) => p.search.includes(query)).map(pluginRow),
           )
         : "") +
       (skills.length ? columnsHtml() : "") +
@@ -641,8 +646,11 @@ function factsHtml(facts) {
     .join("");
 }
 
-const repoLink = (repo) =>
-  `<a href="https://github.com/${escapeHtml(repo)}" target="_blank" rel="noreferrer">${escapeHtml(repo)}</a>`;
+function repoLink(repo) {
+  const label = escapeHtml(repo);
+  if (!/^[\w-][\w.-]*\/[\w-][\w.-]*$/.test(repo)) return label;
+  return `<a href="https://github.com/${label}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+}
 
 function originFacts(origin) {
   const date = (value) =>
@@ -661,6 +669,7 @@ function originFacts(origin) {
 }
 
 function registryFacts(item) {
+  if (!item.scripts) return '<p role="status">Loading details…</p>';
   const { security } = item;
   const review = {
     ok: "No issues found",
@@ -788,25 +797,38 @@ function renderDetail() {
 async function reload() {
   // Keep the wire format compact. All views share the same catalog objects,
   // so recommendations cannot also appear in the rest of Discover.
-  const data = await api("/api/snapshot?view=desk");
+  const data = await api("/api/snapshot?view=summary");
   data.byName = new Map(data.catalog.map((item) => [item.name, item]));
   data.byId = new Map(data.library.map((item) => [item.id, item]));
   data.agentsByDrawer = new Map(data.agentTargets.map((agent) => [agent.drawer, agent]));
   data.recommended = data.recommended.map((name) => data.byName.get(name));
   data.skills = data.catalog.filter((item) => item.status !== "available");
   data.unmatched = new Set(data.unmatched);
-  data.counts = new Map([["all", data.library.length]]);
+  data.groups = new Map([
+    ["all", data.library],
+    ["project", []],
+    ["system", []],
+    ["plugins", []],
+  ]);
+  for (const item of data.catalog)
+    item.search = [item.name, item.skill, ...item.sources].join(" ").toLowerCase();
+  data.plugins.sort((a, b) => a.name.localeCompare(b.name));
+  for (const plugin of data.plugins)
+    plugin.search = [plugin.name, plugin.source].join(" ").toLowerCase();
   data.pluginCounts = new Map();
   data.loaded = new Map();
   for (const skill of data.library) {
     const key = skill.plugin ? "plugins" : skill.scope;
-    data.counts.set(key, (data.counts.get(key) || 0) + 1);
+    data.groups.get(key).push(skill);
+    skill.search = [skill.name, skill.description, skill.plugin, skill.origin.creator]
+      .join(" ")
+      .toLowerCase();
     if (skill.pluginId)
       data.pluginCounts.set(skill.pluginId, (data.pluginCounts.get(skill.pluginId) || 0) + 1);
   }
   for (const agent of data.agentTargets) {
     const skills = data.library.filter((skill) => reaches(skill, agent));
-    data.counts.set("agent:" + agent.drawer, skills.length);
+    data.groups.set("agent:" + agent.drawer, skills);
     data.loaded.set(
       agent.drawer,
       skills.filter((skill) => !skill.broken),
@@ -820,6 +842,8 @@ async function reload() {
   state.checked = new Set([...state.checked].filter((id) => ids.has(id)));
   if (!ids.has(state.selected) && !data.byName.has(state.selected)) state.selected = null;
   render();
+  const selected = data.byName.get(state.selected);
+  if (selected && !selected.scripts) await open(selected.name);
 }
 
 /** Run one change at a time, then show what is really on disk. */
@@ -855,7 +879,13 @@ function confirmAction({ title, body, action, danger }) {
   });
 }
 
-let requestId = 0;
+let preview;
+
+function beginPreview() {
+  preview?.abort();
+  preview = new AbortController();
+  return preview.signal;
+}
 
 function selectRow(id) {
   const previous = $("#list .row[data-selected]");
@@ -869,39 +899,59 @@ function selectRow(id) {
 }
 
 async function open(id) {
-  const request = ++requestId;
+  const signal = beginPreview();
   state.selected = id;
   state.detail = state.file = state.diff = null;
   selectRow(id);
   renderDetail();
-  if (!selectedSkill()) return;
   try {
-    const detail = await api("/api/skills/" + encodeURIComponent(id));
-    if (state.selected !== id || request !== requestId) return;
+    if (!selectedSkill()) {
+      const item = state.data.byName.get(id);
+      if (!item || item.scripts) return;
+      const info = await api("/api/catalog?name=" + encodeURIComponent(id), undefined, signal);
+      if (signal.aborted || state.selected !== id) return;
+      if (info.registryHash !== item.registryHash)
+        throw new Error("The catalog changed. Reload the dashboard.");
+      item.security = info.security;
+      item.scripts = info.scripts;
+      renderDetail();
+      return;
+    }
+    const detail = await api(
+      "/api/skills/" + encodeURIComponent(id) + "?view=desk",
+      undefined,
+      signal,
+    );
+    if (signal.aborted || state.selected !== id) return;
     state.detail = detail;
     renderDetail();
   } catch (error) {
-    setStatus(error.message);
+    if (!signal.aborted) {
+      const pending = $("#detail [role=status]");
+      if (pending) pending.textContent = "Could not load details.";
+      setStatus(error.message);
+    }
   }
 }
 
 async function openFile(path) {
-  const request = ++requestId;
+  const signal = beginPreview();
   const id = state.selected;
   try {
-    const url = `/api/skills/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}`;
-    const file = path === "SKILL.md" ? null : await api(url);
-    if (state.selected !== id || request !== requestId) return;
+    const url = `/api/skills/${encodeURIComponent(id)}/file?view=desk&path=${encodeURIComponent(path)}`;
+    const file = path === "SKILL.md" ? null : await api(url, undefined, signal);
+    if (signal.aborted || state.selected !== id) return;
     const focused = document.activeElement?.id === "file";
     state.file = file;
     renderDetail();
     if (focused) $("#file")?.focus({ preventScroll: true });
   } catch (error) {
-    setStatus(error.message);
+    if (!signal.aborted) setStatus(error.message);
   }
 }
 
 function closeDetail() {
+  preview?.abort();
   const id = state.selected;
   state.selected = null;
   selectRow(null);
@@ -911,7 +961,10 @@ function closeDetail() {
 
 function setFilter(filter) {
   // A detail stays open only while moving between lists of installed skills.
-  if ([filter, state.filter].some((f) => ["home", "discover"].includes(f))) state.selected = null;
+  if ([filter, state.filter].some((f) => ["home", "discover"].includes(f))) {
+    preview?.abort();
+    state.selected = null;
+  }
   state.filter = filter;
   // Never leave skills selected that the list no longer shows.
   state.checked.clear();
@@ -920,7 +973,8 @@ function setFilter(filter) {
 }
 
 async function uninstall(ids) {
-  const skills = state.data.library.filter((s) => ids.includes(s.id) && !s.plugin);
+  const selected = new Set(ids);
+  const skills = state.data.library.filter((s) => selected.has(s.id) && !s.plugin);
   if (!skills.length) return;
   const hasGlobal = skills.some((s) => s.scope === "system");
   const ok = await confirmAction({
@@ -941,7 +995,7 @@ async function uninstall(ids) {
     const { removed, errors } = await api("/api/uninstall", { ids: skills.map((s) => s.id) });
     const done = removed.length ? `Uninstalled ${plural(removed.length, "skill")}. ` : "";
     if (!errors.length) return done;
-    const failed = errors.map((e) => skills.find((s) => s.id === e.id)?.name);
+    const failed = errors.map((e) => state.data.byId.get(e.id)?.name);
     return `${done}Could not uninstall ${listNames.format(failed)}: ${errors[0].error}`;
   });
 }
@@ -1205,6 +1259,7 @@ $("#search").addEventListener("input", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
+  if (!state.data) return;
   if (document.querySelector("dialog[open]") || event.ctrlKey || event.metaKey || event.altKey)
     return;
   const typing = event.target.matches("input[type=search], select");
@@ -1228,9 +1283,4 @@ document.addEventListener("keydown", (event) => {
   if (at < 0 && event.key.startsWith("Arrow")) return;
   event.preventDefault();
   rows[Math.max(0, Math.min(rows.length - 1, at + step))]?.focus();
-});
-
-reload().catch((error) => {
-  $("#title").textContent = "Could not read your skills";
-  $("#summary").textContent = error.message;
 });
