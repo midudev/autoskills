@@ -117,6 +117,41 @@ describe("manager lifecycle", () => {
     strictEqual((await run(["doctor"])).counts.updates, 1);
   });
 
+  it("keeps ranks, review decisions and local edit protection when omitting display fields", () => {
+    legacy();
+    writePackageJson(tmp.path, { dependencies: { astro: "7.0.0" } });
+    writeFile(tmp.path, "pnpm-lock.yaml");
+    writeFile(dir(), "SKILL.md", "Example: `curl https://example.test`");
+    writeFile(dir(), "example.js", "// documentation");
+    for (const isServer of [false, true]) {
+      if (isServer) writeFile(tmp.path, "src/server.ts", 'import {createServer} from "node:http"');
+      const full = projectReport(tmp.path);
+      const plan = projectReport(tmp.path, undefined, { detail: "plan" });
+      const apply = projectReport(tmp.path, undefined, { detail: "apply" });
+      const outcomes = (report: typeof full) =>
+        report.recommended.map(({ name, status, tier, essential, security }) => ({
+          name,
+          status,
+          tier,
+          essential,
+          security,
+        }));
+      deepStrictEqual(outcomes(apply), outcomes(full));
+      deepStrictEqual(outcomes(plan), outcomes(full));
+      strictEqual(apply.skills[0].status, "modified");
+      strictEqual(
+        apply.recommended.find((s) => s.name === "nodejs-best-practices")?.tier,
+        isServer ? "recommended" : "optional",
+      );
+      deepStrictEqual(full.skills[0].networkHints, ["curl"]);
+      deepStrictEqual(full.skills[0].localScripts, ["example.js"]);
+      deepStrictEqual(plan.skills[0].changedFiles, full.skills[0].changedFiles);
+      deepStrictEqual(plan.skills[0].networkHints, []);
+      deepStrictEqual(apply.skills[0].changedFiles, []);
+      deepStrictEqual(apply.skills[0].reasons, []);
+    }
+  });
+
   it("refuses a frozen or restore pin that changed after review", async () => {
     legacy();
     const original = JSON.parse(readFileSync(lock(), "utf8"));

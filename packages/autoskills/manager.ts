@@ -56,6 +56,8 @@ export function contextReport(inventory: InstalledSkill[]) {
 interface ReportOptions {
   inventory?: InstalledSkill[];
   includeFiles?: boolean;
+  /** Skip display-only fields. Every mode verifies local hashes and review status. */
+  detail?: "full" | "plan" | "apply";
   projects?: ReturnType<typeof detectProjects>;
   lock?: ReturnType<typeof readLock>;
   checks?: BundleChecks;
@@ -67,7 +69,7 @@ function selectCandidates(
   registry: Registry,
   projectDir: string,
   intent: Intent | undefined,
-  { targets, projects, lock }: ReportOptions,
+  { targets, projects, lock, detail }: ReportOptions,
 ) {
   const all = Object.entries(registry.skills);
   let selected: Set<string> | undefined;
@@ -78,7 +80,10 @@ function selectCandidates(
     for (const [name, entry] of all)
       if (targets.has(name) || targets.has(entry.skillPath)) selected.add(name);
   }
-  const { items, workspaces } = recommend(projectDir, intent, projects, selected);
+  const { items, workspaces } = recommend(projectDir, intent, projects, {
+    targets: selected,
+    explain: detail !== "apply",
+  });
   if (targets === "recommended" || targets === "essential") {
     selected = new Set();
     for (const [name, item] of items)
@@ -93,7 +98,8 @@ export function projectReport(
   intent?: Intent,
   {
     inventory,
-    includeFiles = true,
+    detail = "full",
+    includeFiles = detail === "full",
     projects,
     targets,
     checks,
@@ -107,6 +113,7 @@ export function projectReport(
     targets,
     projects,
     lock,
+    detail,
   });
   const local = inventory
     ? inventory.filter(
@@ -148,19 +155,25 @@ export function projectReport(
     const copies = placements.get(name) ?? [];
     let bundle: ReturnType<typeof inspectBundle> = null;
     let problem = "";
-    let body = "";
+    let networkHints: string[] = [];
     try {
       if (names?.has(name.toLowerCase())) {
         const path = join(shared, name);
-        bundle = inspectBundle(path, verifyPortable, (text) => {
-          body = text;
-        });
+        bundle = inspectBundle(
+          path,
+          verifyPortable,
+          detail === "full"
+            ? (body) => {
+                networkHints = externalCommands(body);
+              }
+            : undefined,
+        );
         if (checks && bundle)
           checks.set(path, { hash: bundle.hash, portableHash: bundle.portableHash });
       }
     } catch (err) {
       problem = (err as Error).message;
-      body = "";
+      networkHints = [];
     }
     const status =
       problem && managed
@@ -180,7 +193,7 @@ export function projectReport(
                   ? "update"
                   : "current";
     const changedFiles =
-      bundle && status !== "current"
+      detail !== "apply" && bundle && status !== "current"
         ? [...new Set([...Object.keys(bundle.files), ...entry.files])]
             .filter((file) => bundle?.files[file] !== entry.sha256[file])
             .map((file) => ({
@@ -204,12 +217,13 @@ export function projectReport(
       registryHash: entry.bundleHash,
       localHash: bundle?.hash,
       allowedTools,
-      networkHints: externalCommands(body),
+      networkHints,
       previousHash: record?.previousHash,
       changedFiles,
       security,
-      scripts: entry.files.filter((f) => scripts.test(f)),
-      localScripts: Object.keys(bundle?.files ?? {}).filter((f) => scripts.test(f)),
+      scripts: detail === "full" ? entry.files.filter((f) => scripts.test(f)) : [],
+      localScripts:
+        detail === "full" && bundle ? Object.keys(bundle.files).filter((f) => scripts.test(f)) : [],
       agents: [...new Set(copies.filter((s) => !s.broken).map((s) => s.agent))],
       sources: suggestion?.sources ?? [],
       workspaces: suggestion?.workspaces ?? [],

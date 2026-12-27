@@ -318,18 +318,23 @@ export async function execute(
   }
   const diagnostics = ["doctor", "check", "audit"].includes(command);
   const direct = frozen || ["add", "remove", "restore", "update"].includes(command);
-  const frozenLock = frozen ? readLock(projectDir) : undefined;
+  const lock = readLock(projectDir);
+  const frozenLock = frozen ? lock : undefined;
   if (frozen && !frozenLock) throw new Error("Missing skills-lock.json");
   const checks: BundleChecks | undefined = frozen && !dry ? new Map() : undefined;
   // Keep the complete evidence in previews and interactive choices. Diffs
   // and explicit JSON mutations never display a recommendation or its rank.
-  const needsEvidence = !flags.has("--diff") && !(direct && json && !dry && (yes || frozen));
+  const diff = flags.has("--diff");
+  const applyOnly =
+    json && !dry && !diff && !diagnostics && command !== "search" && (yes || frozen);
+  const needsEvidence = !diff && !(direct && applyOnly);
   // The text overview includes totals for every installed skill. A JSON
   // installation plan only returns its candidates, even in a large project.
   const onlySuggestions = json && (command === "" || command === "install");
   const report = projectReport(projectDir, intent, {
-    lock: frozenLock,
+    lock,
     checks,
+    detail: applyOnly ? "apply" : command === "audit" || (json && !diff) ? "full" : "plan",
     // Locked operations use the canonical directory and the lock. The installer
     // validates agent destinations itself, right before publishing changes.
     inventory: !needsEvidence && command !== "add" ? [] : undefined,
@@ -488,10 +493,12 @@ export async function execute(
         : true,
   );
   const preview = dry || (!tty && !yes && !frozen);
-  if (flags.has("--diff")) {
+  if (diff) {
+    const updates = choices.filter((c) => c.status === "update");
+    if (!updates.length) return log(json ? "[]" : "   No updates");
     const { changes } = await import("./operations.ts");
     const diffs = [];
-    for (const item of choices.filter((c) => c.status === "update")) {
+    for (const item of updates) {
       const files = await changes(projectDir, item);
       diffs.push({ name: item.name, files });
       if (!json)
@@ -503,7 +510,6 @@ export async function execute(
         }
     }
     if (json) return log(JSON.stringify(diffs));
-    if (!diffs.length) log("   No updates");
     return;
   }
   const agents = requestedAgents.length ? requestedAgents : detectAgents();
