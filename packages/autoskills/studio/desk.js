@@ -59,7 +59,7 @@ async function api(path, body) {
 
 const agentOf = (drawer) => drawer.split("/")[0];
 const labelOf = (drawer) =>
-  state.data.agentTargets.find((a) => a.drawer === drawer)?.label ||
+  state.data.agentsByDrawer.get(drawer)?.label ||
   drawer.replace(/^\./, "").replace(/^./, (c) => c.toUpperCase());
 
 /** Whether an agent can load a skill, directly or by reading the shared folder. */
@@ -75,7 +75,7 @@ function reaches(skill, agent) {
 /** Registry record of a skill installed in this project, if AutoSkills knows it. */
 function recordOf(skill) {
   if (skill.scope !== "project" || !skill.placements.some((p) => p.drawer === ".agents")) return;
-  const record = state.data.catalog.find((c) => c.name === skill.folder);
+  const record = state.data.byName.get(skill.folder);
   return record?.managed ? record : undefined;
 }
 
@@ -83,7 +83,7 @@ function inFilter(skill, filter) {
   if (filter === "all") return true;
   if (filter === "plugins") return !!skill.plugin;
   if (filter.startsWith("agent:")) {
-    const agent = state.data.agentTargets.find((a) => a.drawer === filter.slice(6));
+    const agent = state.data.agentsByDrawer.get(filter.slice(6));
     return !!agent && reaches(skill, agent);
   }
   return !skill.plugin && skill.scope === filter;
@@ -104,7 +104,7 @@ function visibleSkills() {
   return skills.sort((a, b) => direction * (a.tokens[key] - b.tokens[key]));
 }
 
-const selectedSkill = () => state.data.library.find((s) => s.id === state.selected);
+const selectedSkill = () => state.data.byId.get(state.selected);
 
 function whereText(skill) {
   if (skill.plugin === "claude.ai") return "Synced from claude.ai";
@@ -142,8 +142,8 @@ function render() {
 }
 
 function renderNav() {
-  const { library, agentTargets, catalog } = state.data;
-  const count = (filter) => library.filter((s) => inFilter(s, filter)).length;
+  const { agentTargets, catalog } = state.data;
+  const count = (filter) => state.data.counts.get(filter) || 0;
   const item = (filter, label, n) =>
     `<li><button data-key="nav:${escapeHtml(filter)}" data-filter="${escapeHtml(filter)}"
       ${state.filter === filter ? 'aria-current="page"' : ""}>
@@ -281,7 +281,7 @@ const pluginSwitch = (plugin, key = "plugin") =>
 
 function pluginRow(plugin) {
   const id = escapeHtml(plugin.id);
-  const count = state.data.library.filter((s) => s.pluginId === plugin.id).length;
+  const count = state.data.pluginCounts.get(plugin.id) ?? 0;
   const facts = [
     plugin.scope === "synced" ? "Synced from claude.ai" : `From ${plugin.source}`,
     { project: "only in this project", local: "only in this project" }[plugin.scope],
@@ -371,7 +371,7 @@ const SOURCES = [
 const sourceOf = (skill) =>
   skill.plugin ? (skill.plugin === "claude.ai" ? "synced" : "plugin") : skill.scope;
 const sessionTokens = (skills) => skills.reduce((sum, s) => sum + s.tokens.description, 0);
-const loadedBy = (agent) => state.data.library.filter((s) => !s.broken && reaches(s, agent));
+const loadedBy = (agent) => state.data.loaded.get(agent.drawer);
 
 function donutHtml(parts, total) {
   const GAP = parts.length > 1 ? 0.8 : 0;
@@ -448,7 +448,7 @@ const suggestions = () => state.data.recommended.filter((i) => i.status === "ava
 /** Project skills that AutoSkills cannot relate to anything found in the project. */
 function unrelatedSkills() {
   return state.data.library.filter(
-    (s) => s.scope === "project" && !s.plugin && state.data.unmatched.includes(s.folder),
+    (s) => s.scope === "project" && !s.plugin && state.data.unmatched.has(s.folder),
   );
 }
 
@@ -499,7 +499,8 @@ function renderList() {
   } else if (state.filter === "discover") {
     const found = (item) => matches(item.name, item.skill, item.sources.join(" "));
     const suggested = suggestions().filter(found);
-    const rest = state.data.catalog.filter((i) => !suggested.includes(i) && found(i));
+    const featured = new Set(suggested);
+    const rest = state.data.catalog.filter((i) => !featured.has(i) && found(i));
     renderHead([]);
     html =
       section("Recommended for this project", suggested.map(catalogRow)) +
@@ -581,7 +582,7 @@ function agentsHtml(skill) {
       <p>It comes from your claude.ai account. Turn it off here for every project, or remove it on claude.ai.</p>`;
   const plugin = state.data.plugins.find((p) => p.id === skill.pluginId);
   if (plugin) {
-    const count = state.data.library.filter((s) => s.pluginId === plugin.id).length;
+    const count = state.data.pluginCounts.get(plugin.id) ?? 0;
     return `<ul class="agents"><li><span>Claude Code</span>${pluginSwitch(plugin, "detail-plugin")}</li></ul>
       <p>It comes with the <strong>${escapeHtml(plugin.name)}</strong> plugin. The switch turns off the whole plugin${count > 1 ? ` and its ${count} skills` : ""}.</p>
       ${
@@ -660,7 +661,7 @@ function diffHtml() {
   if (!state.diff) return "";
   return `<section><h3>Changes in this update</h3>${state.diff
     .map(
-      (f) => `<p class="path">${breakable(f.file)} (${f.change})</p>
+      (f) => `<p class="path">${breakable(f.file)} (${escapeHtml(f.change)})</p>
       ${
         f.lines?.length
           ? `<pre class="diff">${f.lines.map((l) => `<span class="${l.startsWith("+") ? "plus" : "minus"}">${escapeHtml(l)}</span>`).join("")}</pre>`
@@ -715,7 +716,7 @@ function installedDetail(skill) {
     </dl><p>Agents always load the description. They read the full SKILL.md only when they use the skill.</p></section>
     <section><h3>Origin</h3><dl>${factsHtml(originFacts(skill.origin))}</dl></section>
     <section><h3>Details</h3><dl>
-      <div><dt>Scope</dt><dd>${scope}</dd></div>
+      <div><dt>Scope</dt><dd>${escapeHtml(scope)}</dd></div>
       <div><dt>Location</dt><dd class="path">${breakable(shortPath(skill.placements[0].path))}</dd></div>
     </dl>${record ? registryFacts(record) : ""}</section>
     ${filesHtml(skill)}`;
@@ -744,7 +745,7 @@ function catalogDetail(item) {
 function renderDetail() {
   const panel = $("#detail");
   const skill = selectedSkill();
-  const item = skill || state.data.catalog.find((c) => c.name === state.selected);
+  const item = skill || state.data.byName.get(state.selected);
   panel.hidden = !item;
   document.body.classList.toggle("has-detail", !!item);
   if (!item) return panel.replaceChildren();
@@ -763,14 +764,39 @@ function renderDetail() {
 // ── Actions ──────────────────────────────────────────────────
 
 async function reload() {
-  state.data = await api("/api/snapshot");
+  // Keep the wire format compact. All views share the same catalog objects,
+  // so recommendations cannot also appear in the rest of Discover.
+  const data = await api("/api/snapshot?view=desk");
+  data.byName = new Map(data.catalog.map((item) => [item.name, item]));
+  data.byId = new Map(data.library.map((item) => [item.id, item]));
+  data.agentsByDrawer = new Map(data.agentTargets.map((agent) => [agent.drawer, agent]));
+  data.recommended = data.recommended.map((name) => data.byName.get(name));
+  data.skills = data.catalog.filter((item) => item.status !== "available");
+  data.unmatched = new Set(data.unmatched);
+  data.counts = new Map([["all", data.library.length]]);
+  data.pluginCounts = new Map();
+  data.loaded = new Map();
+  for (const skill of data.library) {
+    const key = skill.plugin ? "plugins" : skill.scope;
+    data.counts.set(key, (data.counts.get(key) || 0) + 1);
+    if (skill.pluginId)
+      data.pluginCounts.set(skill.pluginId, (data.pluginCounts.get(skill.pluginId) || 0) + 1);
+  }
+  for (const agent of data.agentTargets) {
+    const skills = data.library.filter((skill) => reaches(skill, agent));
+    data.counts.set("agent:" + agent.drawer, skills.length);
+    data.loaded.set(
+      agent.drawer,
+      skills.filter((skill) => !skill.broken),
+    );
+  }
+  state.data = data;
   const name = state.data.projectDir.split(/[\\/]/).findLast(Boolean);
   $("#project").textContent = name;
   $("#project").title = state.data.projectDir;
-  const ids = new Set(state.data.library.map((s) => s.id));
+  const ids = data.byId;
   state.checked = new Set([...state.checked].filter((id) => ids.has(id)));
-  if (!ids.has(state.selected) && !state.data.catalog.some((c) => c.name === state.selected))
-    state.selected = null;
+  if (!ids.has(state.selected) && !data.byName.has(state.selected)) state.selected = null;
   render();
 }
 
@@ -807,29 +833,47 @@ function confirmAction({ title, body, action, danger }) {
   });
 }
 
+let requestId = 0;
+
+function selectRow(id) {
+  const previous = $("#list .row[data-selected]");
+  previous?.removeAttribute("data-selected");
+  previous?.querySelector(".open")?.removeAttribute("aria-current");
+  if (id) {
+    const button = document.querySelector('[data-key="row:' + CSS.escape(id) + '"]');
+    button?.setAttribute("aria-current", "true");
+    button?.closest(".row")?.setAttribute("data-selected", "");
+  }
+}
+
 async function open(id) {
+  const request = ++requestId;
   state.selected = id;
   state.detail = state.file = state.diff = null;
-  render();
+  selectRow(id);
+  renderDetail();
   if (!selectedSkill()) return;
   try {
     const detail = await api("/api/skills/" + encodeURIComponent(id));
-    if (state.selected !== id) return;
+    if (state.selected !== id || request !== requestId) return;
     state.detail = detail;
-    render();
+    renderDetail();
   } catch (error) {
     setStatus(error.message);
   }
 }
 
 async function openFile(path) {
+  const request = ++requestId;
   const id = state.selected;
   try {
     const url = `/api/skills/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}`;
     const file = path === "SKILL.md" ? null : await api(url);
-    if (state.selected !== id) return;
+    if (state.selected !== id || request !== requestId) return;
+    const focused = document.activeElement?.id === "file";
     state.file = file;
-    render();
+    renderDetail();
+    if (focused) $("#file")?.focus({ preventScroll: true });
   } catch (error) {
     setStatus(error.message);
   }
@@ -838,7 +882,8 @@ async function openFile(path) {
 function closeDetail() {
   const id = state.selected;
   state.selected = null;
-  render();
+  selectRow(null);
+  renderDetail();
   document.querySelector(`[data-key="${CSS.escape("row:" + id)}"]`)?.focus();
 }
 
@@ -1032,7 +1077,7 @@ const actions = {
     setStatus("");
     if (state.selected !== id) return;
     state.diff = diff;
-    render();
+    renderDetail();
   },
 };
 

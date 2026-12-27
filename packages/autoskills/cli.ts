@@ -43,7 +43,9 @@ const { version: VERSION, packageDir } = (() => {
       const pkg = JSON.parse(readFileSync(p, "utf-8"));
       if (pkg.name === "autoskills" && typeof pkg.version === "string")
         return { version: pkg.version, packageDir: base };
-    } catch {}
+    } catch {
+      // A source checkout and a compiled package have different layouts.
+    }
   }
   return { version: "0.0.0", packageDir: __dirname };
 })();
@@ -552,7 +554,7 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
     if (!item) throw new Error("Unknown registry skill: " + name);
     return item;
   };
-  let choices: Candidate[] = [];
+  let choices: Candidate[];
   if (action === "search") {
     if (!query && interactive)
       query = await ask("   Search name, author or technology (Enter for all) › ");

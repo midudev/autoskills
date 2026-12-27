@@ -4,7 +4,7 @@ import { symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { detectProjects, detectTechnologies, resolveWorkspaces } from "../lib.ts";
 import { recommend } from "../recommendations.ts";
-import { useTmpDir, writePackageJson, writeFile, writeJson, addWorkspace } from "./helpers.ts";
+import { useTmpDir, writePackageJson, writeFile, addWorkspace } from "./helpers.ts";
 
 describe("resolveWorkspaces", () => {
   const tmp = useTmpDir();

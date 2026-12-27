@@ -1,7 +1,9 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { realChild, readRegularFile } from "./files.ts";
+import { checkDrawer } from "./integrity.ts";
 import { spawn } from "node:child_process";
-import { dirname, extname, join, relative, resolve } from "node:path";
+import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AddressInfo } from "node:net";
 
@@ -24,8 +26,7 @@ import {
   uninstallSkills,
 } from "./inventory.ts";
 import type { InventoryOptions } from "./inventory.ts";
-import { installSkill, loadRegistry, securityCheckForSkillPath } from "./installer.ts";
-import type { InstallSecurityCheck } from "./installer.ts";
+import { installAll, loadRegistry, securityCheckForSkillPath } from "./installer.ts";
 import { dim, green, log, yellow } from "./colors.ts";
 
 const DEFAULT_PORT = 4317;
@@ -43,6 +44,7 @@ const MIME: Record<string, string> = {
   ".svg": "image/svg+xml",
   ".woff2": "font/woff2",
   ".json": "application/json; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
 };
 
 export interface DeskOptions {
@@ -69,9 +71,23 @@ export function resolveStudioDir(
   throw new Error("studio assets not found");
 }
 
-function isLocalHost(hostHeader: string | undefined): boolean {
-  const host = (hostHeader || "").split(":")[0].toLowerCase();
-  return host === "127.0.0.1" || host === "localhost" || host === "[::1]";
+function isLocalHost(host: string | undefined, port?: number): boolean {
+  const match = /^(127\.0\.0\.1|localhost|\[::1\])(?::([1-9]\d{0,4}))?$/i.exec(host || "");
+  return (
+    !!match && (!match[2] || (Number(match[2]) <= 65535 && (!port || Number(match[2]) === port)))
+  );
+}
+
+function securityHeaders(res: ServerResponse) {
+  res.setHeader(
+    "Content-Security-Policy",
+    "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  );
+  res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+  res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("X-Content-Type-Options", "nosniff");
 }
 
 function json(res: ServerResponse, status: number, body: unknown): void {
@@ -79,7 +95,6 @@ function json(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
-    "X-Content-Type-Options": "nosniff",
   });
   res.end(payload);
 }
@@ -93,109 +108,191 @@ function text(
   res.writeHead(status, {
     "Content-Type": type,
     "Cache-Control": "no-store",
-    "X-Content-Type-Options": "nosniff",
   });
   res.end(body);
+}
+
+class InvalidRequest extends Error {
+  status = 400;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.status = status;
+  }
 }
 
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolveBody, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
+    function tooLarge() {
+      chunks.length = 0;
+      req.resume();
+      reject(new InvalidRequest("Request body too large", 413));
+    }
+    req.on("error", reject);
+    if (Number(req.headers["content-length"]) > MAX_BODY_BYTES) return tooLarge();
     req.on("data", (chunk: Buffer) => {
+      if (size > MAX_BODY_BYTES) return;
       size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
-        reject(new Error("request body too large"));
-        req.destroy();
-        return;
-      }
+      if (size > MAX_BODY_BYTES) return tooLarge();
       chunks.push(chunk);
     });
-    req.on("end", () => resolveBody(Buffer.concat(chunks).toString("utf-8")));
-    req.on("error", reject);
+    req.on("end", () => {
+      if (size <= MAX_BODY_BYTES) resolveBody(Buffer.concat(chunks).toString("utf8"));
+    });
   });
 }
 
-async function parseJsonBody(req: IncomingMessage): Promise<unknown> {
+async function parseJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   const raw = await readBody(req);
-  if (!raw.trim()) return {};
-  return JSON.parse(raw);
+  try {
+    const body = JSON.parse(raw);
+    if (body && typeof body === "object" && !Array.isArray(body)) return body;
+  } catch {
+    // All endpoints expect a JSON object.
+  }
+  throw new InvalidRequest("Expected a JSON object");
 }
 
-function snapshot(opts: DeskOptions) {
+function strings(value: unknown, key: string): string[] {
+  if (!Array.isArray(value) || !value.every((item) => typeof item === "string" && item.length > 0))
+    throw new InvalidRequest("Expected a list of " + key);
+  return [...new Set<string>(value)];
+}
+
+function snapshot(opts: DeskOptions, compact: boolean) {
   const projectDir = resolve(opts.projectDir);
-  const inventory = scanInstalledSkills(inventoryOpts(opts));
+  checkDrawer(projectDir, ".agents");
+  const inventory = scanInstalledSkills(inventoryOpts(opts), { includeFiles: !compact });
   const report = projectReport(projectDir, undefined, inventory.skills);
-  return {
-    ...report,
+  const desk = {
     projectDir,
     homeDir: inventory.homeDir,
     agents: detectAgents(inventory.homeDir),
-    installed: inventory.skills,
     library: buildLibrary(inventory.skills, inventoryOpts(opts)),
     plugins: claudePlugins(inventory.homeDir, projectDir) ?? [],
     agentTargets: agentTargets(inventory.skills, inventoryOpts(opts)),
     detected: [...new Set(report.workspaces.flatMap((w) => w.technologies))],
+  };
+  if (compact) {
+    return {
+      ...desk,
+      unmatched: report.unmatched,
+      recommended: report.recommended.map((item) => item.name),
+      catalog: report.catalog.map(
+        ({
+          name,
+          skill,
+          source,
+          status,
+          managed,
+          commit,
+          registryHash,
+          security,
+          sources,
+          reasons,
+          scripts,
+          networkHints,
+        }) => ({
+          name,
+          skill,
+          source,
+          status,
+          managed,
+          commit,
+          registryHash,
+          security,
+          sources,
+          reasons,
+          scripts,
+          networkHints,
+        }),
+      ),
+    };
+  }
+  return {
+    ...report,
+    ...desk,
+    installed: inventory.skills,
     combos: report.workspaces.flatMap((w) => w.combos),
     isFrontend: report.workspaces.some((w) => w.isFrontend),
   };
 }
 
 function serveStatic(studioDir: string, urlPath: string, res: ServerResponse): void {
-  const rel = urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "");
-  const abs = resolve(studioDir, rel);
-  if (relative(studioDir, abs).startsWith("..") || !existsSync(abs)) {
-    text(res, 404, "not found");
-    return;
-  }
+  const rel = urlPath === "/" ? "index.html" : urlPath.slice(1);
+  const type = MIME[extname(rel).toLowerCase()];
+  const path =
+    type &&
+    !rel.split(/[\\/]/).some((part) => part.startsWith(".")) &&
+    realChild(studioDir, resolve(studioDir, rel));
+  if (!path) return text(res, 404, "not found");
   try {
-    if (!statSync(abs).isFile()) {
-      text(res, 404, "not found");
-      return;
-    }
+    const data = readRegularFile(path, 4 * 1024 * 1024);
+    res.writeHead(200, {
+      "Content-Type": type,
+      "Cache-Control": rel === "index.html" ? "no-store" : "private, max-age=60",
+    });
+    res.end(data);
   } catch {
     text(res, 404, "not found");
-    return;
   }
-  const type = MIME[extname(abs).toLowerCase()] || "application/octet-stream";
-  res.writeHead(200, {
-    "Content-Type": type,
-    "Cache-Control": rel === "index.html" ? "no-store" : "public, max-age=60",
-    "X-Content-Type-Options": "nosniff",
-  });
-  res.end(readFileSync(abs));
 }
 
 export function createDeskRequestListener(opts: DeskOptions) {
   const studioDir = opts.studioDir || resolveStudioDir();
   const projectDir = resolve(opts.projectDir);
 
+  let writing = false;
   return async function listener(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    if (!isLocalHost(req.headers.host)) {
+    securityHeaders(res);
+    if (!isLocalHost(req.headers.host, req.socket.localPort)) {
       text(res, 403, "bound to localhost only");
       return;
     }
 
     const method = req.method || "GET";
+    const site = req.headers["sec-fetch-site"];
     if (
       (req.headers.origin && req.headers.origin !== "http://" + req.headers.host) ||
-      (method === "POST" && req.headers["content-type"]?.split(";")[0] !== "application/json")
+      (method === "POST" &&
+        req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json")
     ) {
       json(res, 403, { error: "Use the local desk to manage skills" });
       return;
     }
-    const url = new URL(req.url || "/", "http://127.0.0.1");
-    const path = url.pathname;
-
+    let ownsWrite = false;
     try {
+      if (!req.url?.startsWith("/") || /^\/[\\/]/.test(req.url))
+        throw new InvalidRequest("Invalid path");
+      const url = URL.parse(req.url, "http://127.0.0.1");
+      if (!url) throw new InvalidRequest("Invalid path");
+      const path = url.pathname;
+      if (
+        site &&
+        !["none", "same-origin"].includes(site) &&
+        (path.startsWith("/api/") ||
+          method !== "GET" ||
+          req.headers["sec-fetch-dest"] !== "document")
+      )
+        return json(res, 403, { error: "Use the local desk to manage skills" });
+
+      const body = method === "POST" ? await parseJsonBody(req) : {};
+      if (method === "POST" && path !== "/api/changes") {
+        if (writing)
+          return json(res, 409, { error: "A change is in progress. Try again shortly." });
+        writing = ownsWrite = true;
+      }
       if (method === "GET" && path === "/api/snapshot") {
-        json(res, 200, snapshot(opts));
+        json(res, 200, snapshot(opts, url.searchParams.get("view") === "desk"));
         return;
       }
 
       if (method === "GET" && path.startsWith("/api/skills/")) {
         const rest = path.slice("/api/skills/".length);
-        const [id, fileToken] = rest.split("/");
+        const [id, fileToken, extra] = rest.split("/");
+        if (extra !== undefined || (fileToken && fileToken !== "file"))
+          return json(res, 404, { error: "not found" });
         if (!id) {
           json(res, 400, { error: "missing skill id" });
           return;
@@ -226,7 +323,8 @@ export function createDeskRequestListener(opts: DeskOptions) {
       }
 
       if (method === "POST" && path === "/api/changes") {
-        const { name } = (await parseJsonBody(req)) as { name: string };
+        const { name } = body;
+        if (typeof name !== "string" || !name) throw new InvalidRequest("name required");
         const item = projectReport(projectDir).skills.find((s) => s.name === name);
         if (!item || item.status !== "update")
           return json(res, 404, { error: "No update available" });
@@ -236,8 +334,7 @@ export function createDeskRequestListener(opts: DeskOptions) {
         method === "POST" &&
         ["/api/remove", "/api/uninstall", "/api/clean-broken-links"].includes(path)
       ) {
-        const body = (await parseJsonBody(req)) as { ids?: unknown };
-        const ids = Array.isArray(body.ids) ? body.ids.filter((id) => typeof id === "string") : [];
+        const ids = strings(body.ids, "ids");
         if (ids.length === 0) {
           json(res, 400, { error: "ids required" });
           return;
@@ -252,7 +349,6 @@ export function createDeskRequestListener(opts: DeskOptions) {
       }
 
       if (method === "POST" && path === "/api/agents") {
-        const body = (await parseJsonBody(req)) as Record<string, unknown>;
         const { id, drawer, enabled } = body;
         if (typeof id !== "string" || typeof drawer !== "string" || typeof enabled !== "boolean")
           return json(res, 400, { error: "id, drawer and enabled required" });
@@ -265,14 +361,17 @@ export function createDeskRequestListener(opts: DeskOptions) {
       }
 
       if (method === "POST" && path === "/api/synced") {
-        const { ids, enabled } = (await parseJsonBody(req)) as Record<string, unknown>;
-        if (!Array.isArray(ids) || !ids.length || typeof enabled !== "boolean")
+        const ids = new Set(strings(body.ids, "ids"));
+        const { enabled } = body;
+        if (!ids.size || typeof enabled !== "boolean")
           return json(res, 400, { error: "ids and enabled required" });
-        const { skills, homeDir } = scanInstalledSkills(inventoryOpts(opts));
+        const { skills, homeDir } = scanInstalledSkills(inventoryOpts(opts), {
+          includeFiles: false,
+        });
         const names = buildLibrary(skills, inventoryOpts(opts))
-          .filter((s) => s.plugin === "claude.ai" && ids.includes(s.id))
+          .filter((s) => s.plugin === "claude.ai" && ids.has(s.id))
           .map((s) => s.name);
-        if (names.length !== new Set(ids).size)
+        if (names.length !== ids.size)
           return json(res, 404, { error: "Skill not found. Reload and try again" });
         try {
           setSyncedSkills(names, enabled, homeDir, projectDir);
@@ -283,7 +382,7 @@ export function createDeskRequestListener(opts: DeskOptions) {
       }
 
       if (method === "POST" && path === "/api/plugins") {
-        const { id, action } = (await parseJsonBody(req)) as Record<string, unknown>;
+        const { id, action } = body;
         if (
           typeof id !== "string" ||
           (action !== "enable" && action !== "disable" && action !== "uninstall")
@@ -299,21 +398,12 @@ export function createDeskRequestListener(opts: DeskOptions) {
       }
 
       if (method === "POST" && path === "/api/install") {
-        const body = (await parseJsonBody(req)) as {
-          skills?: unknown;
-          agents?: unknown;
-          acceptedReviews?: unknown;
-        };
-        const skills = Array.isArray(body.skills)
-          ? body.skills.filter(
-              (skill): skill is string => typeof skill === "string" && skill.length > 0,
-            )
-          : [];
+        const skills = strings(body.skills, "skills");
         if (skills.length === 0) {
           json(res, 400, { error: "skills required" });
           return;
         }
-        const accepted = new Set(Array.isArray(body.acceptedReviews) ? body.acceptedReviews : []);
+        const accepted = new Set(strings(body.acceptedReviews ?? [], "acceptedReviews"));
         const registry = loadRegistry();
         for (const skill of skills) {
           const check = securityCheckForSkillPath(skill);
@@ -328,36 +418,14 @@ export function createDeskRequestListener(opts: DeskOptions) {
             return json(res, 409, { error: "Review required before installing: " + skill });
           }
         }
-        const agents = Array.isArray(body.agents)
-          ? body.agents.filter((agent): agent is string => typeof agent === "string")
-          : detectAgents(opts.homeDir);
-        let installed = 0;
-        let failed = 0;
-        const errors: {
-          name: string;
-          output: string;
-          stderr: string;
-          exitCode: number | null;
-          command: string;
-        }[] = [];
-        const securityChecks: InstallSecurityCheck[] = [];
-        for (const skill of skills) {
-          const result = await installSkill(skill, agents, { projectDir, keepAgents: true });
-          if (result.success) {
-            installed += 1;
-            if (result.securityCheck) securityChecks.push(result.securityCheck);
-          } else {
-            failed += 1;
-            errors.push({
-              name: skill,
-              output: result.output,
-              stderr: result.stderr,
-              exitCode: result.exitCode,
-              command: result.command,
-            });
-          }
-        }
-        json(res, 200, { installed, failed, errors, securityChecks });
+        const agents =
+          body.agents === undefined ? detectAgents(opts.homeDir) : strings(body.agents, "agents");
+        const result = await installAll(
+          skills.map((skill) => ({ skill, sources: [], installed: false })),
+          agents,
+          { projectDir, keepAgents: true, quiet: true },
+        );
+        json(res, 200, result);
         return;
       }
 
@@ -368,13 +436,20 @@ export function createDeskRequestListener(opts: DeskOptions) {
 
       json(res, 404, { error: "not found" });
     } catch (err) {
-      json(res, 500, { error: (err as Error).message || "internal error" });
+      const status = err instanceof InvalidRequest ? err.status : 500;
+      if (status === 413) res.shouldKeepAlive = false;
+      json(res, status, { error: (err as Error).message || "internal error" });
+    } finally {
+      if (ownsWrite) writing = false;
     }
   };
 }
 
 export function createDeskServer(opts: DeskOptions) {
-  return createServer(createDeskRequestListener(opts));
+  return createServer(
+    { headersTimeout: 10000, requestTimeout: 15000, maxHeaderSize: 16384 },
+    createDeskRequestListener(opts),
+  );
 }
 
 function openBrowser(url: string): void {
@@ -382,6 +457,9 @@ function openBrowser(url: string): void {
   const command = platform === "darwin" ? "open" : platform === "win32" ? "cmd" : "xdg-open";
   const args = platform === "win32" ? ["/c", "start", "", url] : [url];
   const child = spawn(command, args, { detached: true, stdio: "ignore" });
+  child.on("error", () => {
+    /* The URL is also printed in the terminal. */
+  });
   child.unref();
 }
 
@@ -422,7 +500,9 @@ export async function startDesk(opts: DeskOptions): Promise<{
   if (shouldOpen) {
     try {
       openBrowser(url);
-    } catch {}
+    } catch {
+      // The URL is also printed in the terminal.
+    }
   }
 
   return {

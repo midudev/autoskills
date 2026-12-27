@@ -511,14 +511,16 @@ export function getInstalledSkillNames(projectDir: string): Set<string> {
     if (lock?.skills && typeof lock.skills === "object") {
       return new Set(Object.keys(lock.skills));
     }
-  } catch {}
+  } catch {
+    // Fall back to the local drawer when the lock is not readable.
+  }
 
   try {
     const entries = readdirSync(join(projectDir, ".agents", "skills"), { withFileTypes: true });
     return new Set(entries.filter((e) => e.isDirectory()).map((e) => e.name));
-  } catch {}
-
-  return new Set();
+  } catch {
+    return new Set();
+  }
 }
 
 // ── Skill Collection ─────────────────────────────────────────

@@ -2,7 +2,7 @@ import { afterEach, describe, it } from "node:test";
 import { deepStrictEqual, equal, match, ok } from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
-import { request } from "node:http";
+import { request, type IncomingHttpHeaders } from "node:http";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 
@@ -28,11 +28,17 @@ function listen(server: ReturnType<typeof createDeskServer>): Promise<string> {
 
 function httpJson(
   url: string,
-  opts: { method?: string; body?: unknown; host?: string } = {},
-): Promise<{ status: number; body: string }> {
+  opts: {
+    method?: string;
+    body?: unknown;
+    host?: string;
+    headers?: Record<string, string>;
+    raw?: string;
+  } = {},
+): Promise<{ status: number; body: string; headers: IncomingHttpHeaders }> {
   return new Promise((resolve, reject) => {
     const target = new URL(url);
-    const payload = opts.body === undefined ? null : JSON.stringify(opts.body);
+    const payload = opts.raw ?? (opts.body === undefined ? null : JSON.stringify(opts.body));
     const req = request(
       {
         hostname: target.hostname,
@@ -45,13 +51,18 @@ function httpJson(
           ...(payload
             ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) }
             : {}),
+          ...opts.headers,
         },
       },
       (res) => {
         const chunks: Buffer[] = [];
         res.on("data", (chunk) => chunks.push(chunk));
         res.on("end", () =>
-          resolve({ status: res.statusCode || 0, body: Buffer.concat(chunks).toString("utf-8") }),
+          resolve({
+            status: res.statusCode || 0,
+            headers: res.headers,
+            body: Buffer.concat(chunks).toString("utf-8"),
+          }),
         );
       },
     );
@@ -134,6 +145,9 @@ describe("desk server", () => {
       const page = await httpJson(`${desk.url}/`);
       equal(page.status, 200);
       match(page.body, /autoskills desk/);
+      match(page.headers["content-security-policy"]!, /frame-ancestors 'none'/);
+      match(page.headers["content-security-policy"]!, /script-src 'self'/);
+      equal(page.headers["referrer-policy"], "no-referrer");
 
       const snap = await httpJson(`${desk.url}/api/snapshot`);
       equal(snap.status, 200);
@@ -141,6 +155,21 @@ describe("desk server", () => {
       equal(data.projectDir, project);
       ok(data.installed.some((skill: { name: string }) => skill.name === "desk-skill"));
       ok(Array.isArray(data.recommended));
+      equal(snap.headers["cross-origin-resource-policy"], "same-origin");
+      equal(snap.headers["cache-control"], "no-store");
+      const compact = await httpJson(desk.url + "/api/snapshot?view=desk");
+      const view = JSON.parse(compact.body);
+      ok(compact.body.length < snap.body.length);
+      ok(!("installed" in view));
+      deepStrictEqual(view.library, data.library);
+      deepStrictEqual(
+        view.recommended,
+        data.recommended.map((s: { name: string }) => s.name),
+      );
+      deepStrictEqual(
+        view.catalog.map((s: { registryHash: string }) => s.registryHash),
+        data.catalog.map((s: { registryHash: string }) => s.registryHash),
+      );
 
       const skill = data.installed.find((item: { name: string }) => item.name === "desk-skill");
       equal(skill.tokens.description, 5);
@@ -162,8 +191,75 @@ describe("desk server", () => {
     try {
       const res = await httpJson(`${desk.url}/api/snapshot`, { host: "example.com" });
       equal(res.status, 403);
+      const url = desk.url + "/api/snapshot";
+      for (const host of [
+        "localhost:invalid",
+        "localhost:100000",
+        "127.0.0.1:42",
+        "localhost:1:2",
+      ]) {
+        equal((await httpJson(url, { host })).status, 403);
+      }
+      equal((await httpJson(url, { host: "[::1]:" + new URL(url).port })).status, 200);
+      for (const headers of [
+        { Origin: "https://example.test" },
+        { "Sec-Fetch-Site": "cross-site" },
+        { "Sec-Fetch-Site": "same-site", "Sec-Fetch-Dest": "document" },
+      ]) {
+        equal((await httpJson(url, { headers })).status, 403);
+      }
+      equal(
+        (await httpJson(url, { headers: { Origin: desk.url, "Sec-Fetch-Site": "same-origin" } }))
+          .status,
+        200,
+      );
     } finally {
       await desk.close();
+    }
+  });
+
+  it("rejects invalid requests without applying a partial operation or dropping the connection", async () => {
+    const project = join(tmp.path, "project");
+    const dir = join(project, ".agents/skills/keep");
+    writeFile(dir, "SKILL.md", "keep");
+    const desk = await startDesk(project, join(tmp.path, "home"));
+    try {
+      const url = desk.url + "/api/remove";
+      const id = skillIdForPath(dir);
+      const method = "POST";
+      for (const raw of ["null", "[]", "{", JSON.stringify({ ids: [id, 1] })]) {
+        equal((await httpJson(url, { method, raw })).status, 400);
+      }
+      equal(
+        (await httpJson(url, { method, body: { ids: [id], note: "x".repeat(1_000_000) } })).status,
+        413,
+      );
+      for (const headers of [
+        { Origin: "null" },
+        { "Sec-Fetch-Site": "same-site" },
+        { "Content-Type": "text/plain" },
+      ]) {
+        equal((await httpJson(url, { method, body: { ids: [id] }, headers })).status, 403);
+      }
+      ok(existsSync(dir));
+      equal((await httpJson(desk.url + "/")).status, 200);
+    } finally {
+      await desk.close();
+    }
+  });
+
+  it("never serves linked assets outside the studio directory", async () => {
+    const studioDir = join(tmp.path, "studio");
+    writeFile(studioDir, "index.html", "test");
+    writeFile(tmp.path, "outside.js", "unrelated");
+    symlinkSync(join(tmp.path, "outside.js"), join(studioDir, "desk.js"));
+    const server = createDeskServer({ projectDir: tmp.path, homeDir: tmp.path, studioDir });
+    const url = await listen(server);
+    try {
+      equal((await httpJson(url + "/desk.js")).status, 404);
+      equal((await httpJson(url + "/")).status, 200);
+    } finally {
+      server.close();
     }
   });
 

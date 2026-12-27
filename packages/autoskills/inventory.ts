@@ -282,7 +282,7 @@ function classifyEntry(
   isFile: boolean;
 } | null {
   if (entry.isSymbolicLink()) {
-    let target: string | null = null;
+    let target: string | null;
     let broken = false;
     let isDir = false;
     let isFile = false;
@@ -473,7 +473,9 @@ function loadManagedNames(projectDir: string, loaded?: ReturnType<typeof readLoc
         ),
       );
     }
-  } catch {}
+  } catch {
+    // A malformed lock cannot establish ownership.
+  }
   return new Set();
 }
 
@@ -616,7 +618,14 @@ function placementRank(skill: InstalledSkill): number {
 
 type LockEntry = Partial<Record<"source" | "installedAt" | "updatedAt", unknown>>;
 
-function readJsonFile(path: string): any {
+interface Metadata {
+  skills?: Record<string, LockEntry>;
+  author?: string | { name?: unknown };
+  version?: unknown;
+  license?: unknown;
+}
+
+function readJsonFile(path: string): Metadata | null {
   try {
     return JSON.parse(readRegularFile(path, 8 * 1024 * 1024).toString("utf8"));
   } catch {
@@ -624,7 +633,12 @@ function readJsonFile(path: string): any {
   }
 }
 
-function originOf(skill: InstalledSkill, locks: Record<SkillScope, any>, root: string) {
+function originOf(
+  skill: InstalledSkill,
+  locks: Record<SkillScope, Metadata | null>,
+  root: string,
+  manifests: Map<string, Metadata | null>,
+) {
   const { frontmatter, drawer } = skill;
   const metadata = Object.fromEntries(
     [...(frontmatter.metadata || "").matchAll(/^([\w-]+):\s*(.+)$/gm)].map(([, key, value]) => [
@@ -632,10 +646,12 @@ function originOf(skill: InstalledSkill, locks: Record<SkillScope, any>, root: s
       value.trim().replace(/^(["'])(.*)\1$/, "$2"),
     ]),
   );
-  const isPlugin = !!pluginName(drawer);
-  const manifest = isPlugin
-    ? readJsonFile(join(root, drawer, `${drawer.split("/")[0]}-plugin`, "plugin.json"))
-    : null;
+  let manifest;
+  if (pluginName(drawer)) {
+    const path = join(root, drawer, drawer.split("/")[0] + "-plugin", "plugin.json");
+    if (!manifests.has(path)) manifests.set(path, readJsonFile(path));
+    manifest = manifests.get(path);
+  }
   // Both lockfiles only describe skills stored in .agents/skills.
   const entries = drawer === ".agents" ? locks[skill.scope]?.skills : null;
   const name = basename(skill.path);
@@ -647,7 +663,7 @@ function originOf(skill: InstalledSkill, locks: Record<SkillScope, any>, root: s
   const author =
     text(frontmatter.author) ||
     text(metadata.author) ||
-    text(manifest?.author?.name) ||
+    (typeof manifest?.author === "object" && text(manifest.author?.name)) ||
     text(manifest?.author);
   return {
     creator: repo?.split("/")[0] || author?.replace(/^https:\/\/github\.com\//, "") || null,
@@ -676,6 +692,7 @@ export function buildLibrary(skills: InstalledSkill[], opts: InventoryOptions): 
     else groups.set(key, [skill]);
   }
   const plugins = claudePlugins(home, project) ?? [];
+  const manifests = new Map<string, Metadata | null>();
   const isHidden = hiddenSyncedSkills(home, project);
   return [...groups.values()]
     .map((group) => {
@@ -694,7 +711,7 @@ export function buildLibrary(skills: InstalledSkill[], opts: InventoryOptions): 
         enabled: owner ? owner.enabled : plugin !== "claude.ai" || !isHidden(source.name),
         tokens: source.tokens,
         broken: source.broken,
-        origin: originOf(source, locks, source.scope === "project" ? project : home),
+        origin: originOf(source, locks, source.scope === "project" ? project : home, manifests),
         placements: placements.map(({ id, drawer, path, kind, broken }) => ({
           id,
           drawer,
@@ -827,7 +844,7 @@ export function readSkillFile(id: string, relPath: string, opts: InventoryOption
   const parts = path.split("/");
   if (
     parts.some(
-      (part) => !part || part.startsWith(".") || SKIP_DIRS.has(part) || /[:\x00-\x1f]/.test(part),
+      (part) => !part || part.startsWith(".") || SKIP_DIRS.has(part) || /[:\p{Cc}]/u.test(part),
     )
   ) {
     return null;

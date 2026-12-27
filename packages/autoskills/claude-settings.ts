@@ -27,7 +27,11 @@ export interface ClaudePlugin {
   path: string;
 }
 
-type Settings = Record<string, any>;
+type Settings = Record<string, unknown>;
+
+function isObject(value: unknown): value is Settings {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
 
 function readJson(path: string): Settings | null {
   try {
@@ -35,7 +39,7 @@ function readJson(path: string): Settings | null {
     const value = JSON.parse(
       readRegularFile(realpathSync.native(path), 8 * 1024 * 1024).toString("utf8"),
     );
-    return value && typeof value === "object" ? value : null;
+    return isObject(value) ? value : null;
   } catch {
     return null;
   }
@@ -51,7 +55,9 @@ function mergedSetting(key: string, homeDir: string, projectDir: string): Settin
       userSettingsPath(homeDir),
       join(projectDir, ".claude", "settings.json"),
       join(projectDir, ".claude", "settings.local.json"),
-    ].map((path) => readJson(path)?.[key]),
+    ]
+      .map((path) => readJson(path)?.[key])
+      .filter(isObject),
   );
 }
 
@@ -77,7 +83,7 @@ export function claudePlugins(homeDir: string, projectDir: string): ClaudePlugin
   const plugins: ClaudePlugin[] = [];
 
   const record = readJson(join(root, "installed_plugins.json"));
-  for (const [id, installs] of Object.entries(record?.plugins ?? {})) {
+  for (const [id, installs] of Object.entries(isObject(record?.plugins) ? record.plugins : {})) {
     if (!Array.isArray(installs)) continue;
     for (const install of installs) {
       if (!install || typeof install !== "object") continue;
@@ -140,8 +146,11 @@ export function setSyncedSkills(
   if (lstatSync(path, { throwIfNoEntry: false })) {
     const current = readJson(path);
     // Never replace a file we could not understand.
-    if (!current || Array.isArray(current)) throw new Error("Could not read " + path);
+    if (!current) throw new Error("Could not read " + path);
     settings = current;
+  }
+  if (settings.skillOverrides !== undefined && !isObject(settings.skillOverrides)) {
+    throw new Error("Invalid skillOverrides in " + path);
   }
   const overrides: Settings = { ...settings.skillOverrides };
   for (const name of names) {
