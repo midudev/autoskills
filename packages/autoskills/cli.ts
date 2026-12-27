@@ -12,7 +12,7 @@ import {
   type LibrarySkill,
 } from "./inventory.ts";
 import { changes } from "./changes.ts";
-import { checkDrawer, readLock } from "./integrity.ts";
+import { checkDrawer, readLock, type BundleChecks } from "./integrity.ts";
 
 import { bold, dim, green, yellow, cyan, red, pink, terminalText } from "./colors.ts";
 import { printBanner, multiSelect, actionMenu, formatTime } from "./ui.ts";
@@ -484,6 +484,7 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
   const direct = frozen || ["add", "remove", "restore", "update"].includes(command);
   const frozenLock = frozen ? readLock(projectDir) : undefined;
   if (frozen && !frozenLock) throw new Error("Missing skills-lock.json");
+  const checks: BundleChecks | undefined = frozen && !dry ? new Map() : undefined;
   // Keep the complete evidence in previews and interactive choices. Diffs
   // and explicit JSON mutations never display a recommendation or its rank.
   const needsEvidence = !flags.has("--diff") && !(direct && json && !dry && (yes || frozen));
@@ -492,6 +493,10 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
   const onlySuggestions = json && (command === "" || command === "install");
   const report = projectReport(projectDir, intent, {
     lock: frozenLock,
+    checks,
+    // Locked operations use the canonical directory and the lock. The installer
+    // validates agent destinations itself, right before publishing changes.
+    inventory: !needsEvidence && command !== "add" ? [] : undefined,
     projects: needsEvidence ? await detectProjectsAsync(projectDir) : [],
     targets: direct
       ? names.length
@@ -754,6 +759,7 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
   const start = Date.now();
   const result = await installAll(selected, agents, {
     projectDir,
+    checks,
     verbose: verbose && !json,
     quiet: json,
     frozen,

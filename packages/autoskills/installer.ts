@@ -15,7 +15,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { packageDir, VERSION } from "./package-info.ts";
 import { readRegularFile } from "./files.ts";
 
-import { checkDrawer, inspectBundle, lockedBundleHash } from "./integrity.ts";
+import { checkDrawer, inspectBundle, lockedBundleHash, type BundleChecks } from "./integrity.ts";
 import { backUp, ProjectEdits } from "./project-edits.ts";
 import { parseSkillPath } from "./lib.ts";
 import {
@@ -146,6 +146,8 @@ interface InstallOptions {
   /** Leave the agents of an installed skill as they are instead of linking `agents` again. */
   keepAgents?: boolean;
   frozen?: boolean;
+  /** Reuse digests from this command's frozen preflight, never across invocations. */
+  checks?: Readonly<BundleChecks>;
   /** Bind a frozen or restore action to the exact pin in the reviewed plan. */
   reviewedPins?: ReadonlyMap<string, string | undefined>;
   restore?: boolean;
@@ -387,7 +389,8 @@ async function prepareSkill(
     const lock = batch.lock;
     const old = lock?.skills[skillName];
     const oldHash = lockedBundleHash(lock, skillName);
-    const current = inspectBundle(canonicalDir, lock?.version === 2);
+    const checked = opts.frozen ? opts.checks?.get(canonicalDir) : undefined;
+    const current = checked ?? inspectBundle(canonicalDir, lock?.version === 2);
     if (old && (old.sourceType !== "autoskills-registry" || old.source !== entry.source))
       throw new Error("Different source. Existing skill protected.");
     if (

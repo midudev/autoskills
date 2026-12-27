@@ -1,6 +1,12 @@
 import { basename, join } from "node:path";
 import { readdirSync } from "node:fs";
-import { inspectBundle, lockedBundleHash, readLock, checkDrawer } from "./integrity.ts";
+import {
+  inspectBundle,
+  lockedBundleHash,
+  readLock,
+  checkDrawer,
+  type BundleChecks,
+} from "./integrity.ts";
 import { loadRegistry, securityCheckForEntry, type Registry } from "./installer.ts";
 import { scanInstalledSkills, type InstalledSkill } from "./inventory.ts";
 import { recommend, type Intent } from "./recommendations.ts";
@@ -52,6 +58,7 @@ interface ReportOptions {
   includeFiles?: boolean;
   projects?: ReturnType<typeof detectProjects>;
   lock?: ReturnType<typeof readLock>;
+  checks?: BundleChecks;
   /** Omit unrelated bundles only when the caller doesn't need global diagnostics. */
   targets?: ReadonlySet<string> | "locked" | "recommended" | "essential";
 }
@@ -89,6 +96,7 @@ export function projectReport(
     includeFiles = true,
     projects,
     targets,
+    checks,
     lock = readLock(projectDir),
   }: ReportOptions = {},
 ) {
@@ -143,9 +151,12 @@ export function projectReport(
     let body = "";
     try {
       if (names?.has(name.toLowerCase())) {
-        bundle = inspectBundle(join(shared, name), verifyPortable, (text) => {
+        const path = join(shared, name);
+        bundle = inspectBundle(path, verifyPortable, (text) => {
           body = text;
         });
+        if (checks && bundle)
+          checks.set(path, { hash: bundle.hash, portableHash: bundle.portableHash });
       }
     } catch (err) {
       problem = (err as Error).message;

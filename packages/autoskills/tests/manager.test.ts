@@ -134,6 +134,27 @@ describe("manager lifecycle", () => {
       deepStrictEqual(JSON.parse(readFileSync(lock(), "utf8")), original);
     }
   });
+
+  it("rechecks a frozen preview before linking and discards checks after the command", async () => {
+    writeJson(tmp.path, "skills-lock.json", { version: 2, skills: {} });
+    await run(["add", "astro", "-y", "-a", "universal"]);
+    const checks = new Map();
+    const report = projectReport(tmp.path, undefined, { checks, targets: "locked" });
+    const astro = report.skills[0];
+    strictEqual(checks.get(dir())?.hash, astro.registryHash);
+    const before = readFileSync(lock(), "utf8");
+    writeFile(dir(), "SKILL.md", "updated while installing");
+    const result = await installSkill(astro.skill, ["claude-code"], {
+      projectDir: tmp.path,
+      frozen: true,
+      checks,
+    });
+    match(result.output, /changed during installation/);
+    ok(!existsSync(join(tmp.path, ".claude/skills/astro")));
+    strictEqual(readFileSync(join(dir(), "SKILL.md"), "utf8"), "updated while installing");
+    match((await run(["install", "--frozen-lockfile"], 1)).error, /modified/);
+    strictEqual(readFileSync(lock(), "utf8"), before);
+  });
   it("does not modify an extra file or allow a different owner", async () => {
     legacy();
     writeFile(tmp.path, ".agents/skills/astro/notes.md", "custom");

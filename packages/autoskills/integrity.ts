@@ -132,6 +132,9 @@ export const MAX_FILE_BYTES = 16 * 1024 * 1024;
 export const MAX_BUNDLE_BYTES = 128 * 1024 * 1024;
 export const MAX_BUNDLE_FILES = 10000;
 
+/** Digests actually read in one command, keyed by the full local directory. */
+export type BundleChecks = Map<string, { hash: string; portableHash?: string }>;
+
 export function inspectBundle(
   dir: string,
   includePortableHash = false,
