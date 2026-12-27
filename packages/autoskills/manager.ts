@@ -146,16 +146,22 @@ export function projectSnapshot(
     try {
       if (names?.has(name.toLowerCase())) {
         const path = join(shared, name);
+        const inspectInstructions = (data: Buffer) => {
+          // Audit the entire file. Inventory truncates by bytes before decoding,
+          // even when a multibyte character crosses the boundary.
+          const full = detail === "full" ? data.toString("utf8") : undefined;
+          if (full) networkHints = externalCommands(full);
+          if (!verified) return;
+          const text =
+            full !== undefined && data.length <= MAX_INSTRUCTION_BYTES
+              ? full
+              : data.toString("utf8", 0, MAX_INSTRUCTION_BYTES);
+          verified.set(name, summarizeSkill(text).metadata);
+        };
         bundle = inspectBundle(
           path,
           verifyPortable,
-          detail === "full" || verified
-            ? (body, bytes) => {
-                if (detail === "full") networkHints = externalCommands(body);
-                if (verified && bytes <= MAX_INSTRUCTION_BYTES)
-                  verified.set(name, summarizeSkill(body).metadata);
-              }
-            : undefined,
+          detail === "full" || verified ? inspectInstructions : undefined,
         );
         if (checks && bundle)
           checks.set(path, { hash: bundle.hash, portableHash: bundle.portableHash });
