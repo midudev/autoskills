@@ -722,7 +722,12 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
   }
   if (action === "remove") {
     const ids = selected.map((s) => skillIdForPath(join(projectDir, ".agents", "skills", s.name)));
-    const result = removeInstalledSkills(ids, { projectDir, homeDir: projectDir });
+    const result = removeInstalledSkills(
+      ids,
+      { projectDir, homeDir: projectDir },
+      "uninstall",
+      new Map(selected.map((s) => [s.name, s.lockedHash])),
+    );
     log(
       json
         ? JSON.stringify(result)

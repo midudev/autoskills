@@ -3,7 +3,6 @@ import {
   existsSync,
   mkdirSync,
   lstatSync,
-  mkdtempSync,
   renameSync,
   readlinkSync,
   readdirSync,
@@ -16,7 +15,8 @@ import { dirname, join, relative, resolve } from "node:path";
 import { packageDir, VERSION } from "./package-info.ts";
 import { readRegularFile } from "./files.ts";
 
-import { checkDrawer, inspectBundle, lockedBundleHash, readLock, saveLock } from "./integrity.ts";
+import { checkDrawer, inspectBundle, lockedBundleHash } from "./integrity.ts";
+import { backUp, ProjectEdits } from "./project-edits.ts";
 import { parseSkillPath } from "./lib.ts";
 import {
   checkEntry,
@@ -315,21 +315,46 @@ export function agentFolderFor(agent: string): string | null {
   return null;
 }
 
+// Keep downloaded buffers out of the closure retained until the batch commits.
+function stageSource(source: string | Map<string, Buffer>) {
+  return (temp: string) => {
+    const staged = join(temp, "new");
+    if (typeof source === "string") copyDir(source, staged);
+    else writeBundle(staged, source);
+  };
+}
+
+function undoPublishedDirectory(path: string, hash: string) {
+  const installed = inspectBundle(path);
+  if (!installed) return;
+  if (installed.hash !== hash) throw new Error("Local changes protected: " + path);
+  rmSync(path, { recursive: true });
+}
+
+function installFailure(command: string, message: string): InstallResult {
+  return { success: false, output: message, stderr: message, exitCode: 1, command };
+}
+
 export async function installSkill(
   skillPath: string,
   agents: string[] = [],
   opts: InstallOptions = {},
 ): Promise<InstallResult> {
-  const projectDir = opts.projectDir || process.cwd();
-  const command = `autoskills add ${skillPath}`;
+  const batch = new ProjectEdits(opts.projectDir || process.cwd());
+  const result = await prepareSkill(batch, skillPath, agents, opts);
+  const error = batch.commit().get(parseSkillPath(skillPath).skillName);
+  return error ? installFailure(result.command, error) : result;
+}
 
-  const fail = (msg: string): InstallResult => ({
-    success: false,
-    output: msg,
-    stderr: msg,
-    exitCode: 1,
-    command,
-  });
+async function prepareSkill(
+  batch: ProjectEdits,
+  skillPath: string,
+  agents: string[],
+  opts: InstallOptions,
+): Promise<InstallResult> {
+  const projectDir = batch.dir;
+  const command = "autoskills add " + skillPath;
+  const fail = (message: string) => installFailure(command, message);
 
   const { skillName } = parseSkillPath(skillPath);
   if (!skillName) return fail(`invalid skill path: ${skillPath}`);
@@ -359,7 +384,7 @@ export async function installSkill(
     verifyBundleHash(files, entry.bundleHash);
     const canonicalDir = join(projectDir, ".agents", "skills", skillName);
     checkDrawer(projectDir, ".agents");
-    const lock = readLock(projectDir);
+    const lock = batch.lock;
     const old = lock?.skills[skillName];
     const oldHash = lockedBundleHash(lock, skillName);
     const current = inspectBundle(canonicalDir, lock?.version === 2);
@@ -416,82 +441,73 @@ export async function installSkill(
 
     if (!replace && !links.length && !writeLock) return done();
     if (current && replace) rememberBundle(skillName, current.hash, canonicalDir);
-    mkdirSync(dirname(canonicalDir), { recursive: true });
-    const temp = mkdtempSync(join(dirname(canonicalDir), ".autoskills-"));
-    const undo: (() => void)[] = [];
-    try {
-      const staged = join(temp, "new");
-      let verified = current;
-      if (replace) {
-        if (typeof source === "string") copyDir(source, staged);
-        else writeBundle(staged, source);
-        verified = inspectBundle(staged, v2);
-        if (verified?.hash !== target) throw new Error("Staged bundle hash mismatch");
-      }
-      const portable = verified?.portableHash;
-      if (v2 && opts.frozen && old?.bundleHash && portable !== old.computedHash)
-        throw new Error("Locked v2 content hash mismatch");
-      // Verify the live destinations after all expensive reads and staging.
-      // Other workers may have finished writes to unrelated lock entries.
-      checkDrawer(projectDir, ".agents");
-      const latest = readLock(projectDir) ?? { version: 1, skills: {} };
-      if (
-        latest.version !== (lock?.version ?? 1) ||
-        JSON.stringify(latest.skills[skillName]) !== JSON.stringify(old) ||
-        (replace && inspectBundle(canonicalDir)?.hash !== current?.hash)
-      )
-        throw new Error("Skill changed during installation");
-      if (replace) {
-        if (current) {
-          renameSync(canonicalDir, join(temp, "old"));
-          undo.push(() => renameSync(join(temp, "old"), canonicalDir));
+    batch.stage(
+      skillName,
+      (temp, undo) => {
+        const staged = join(temp, "new");
+        let verified = current;
+        if (replace) {
+          verified = inspectBundle(staged, v2);
+          if (verified?.hash !== target) throw new Error("Staged bundle hash mismatch");
         }
-        renameSync(staged, canonicalDir);
-        undo.push(() => rmSync(canonicalDir, { recursive: true, force: true }));
-      }
-      for (const [i, { folder, path, existing }] of links.entries()) {
-        checkDrawer(projectDir, folder);
-        mkdirSync(dirname(path), { recursive: true });
-        const stat = lstatSync(path, { throwIfNoEntry: false });
-        if (existing ? !stat?.isDirectory() || inspectBundle(path)?.hash !== oldHash : stat)
-          throw new Error("Existing agent skill protected: " + path);
-        if (existing) {
-          const backup = join(temp, String(i));
-          renameSync(path, backup);
-          undo.push(() => renameSync(backup, path));
+        const portable = verified?.portableHash;
+        if (v2 && opts.frozen && old?.bundleHash && portable !== old.computedHash)
+          throw new Error("Locked v2 content hash mismatch");
+        // Recheck the live destination after all downloads, even for a
+        // link-only change. The original may have changed during staging.
+        if (inspectBundle(canonicalDir)?.hash !== current?.hash)
+          throw new Error("Skill changed during installation");
+        if (replace) {
+          if (current) backUp(canonicalDir, join(temp, "old"), undo);
+          renameSync(staged, canonicalDir);
+          undo.push(() => undoPublishedDirectory(canonicalDir, target));
         }
-        try {
-          symlinkSync(relPathFromTo(dirname(path), canonicalDir), path, "dir");
-          undo.push(() => rmSync(path, { force: true }));
-        } catch {
-          // On platforms without link privileges, publish a private copy.
-          // Never copy through a path created after the preflight check.
-          const copy = join(temp, "copy-" + i);
-          copyDir(canonicalDir, copy);
-          if (lstatSync(path, { throwIfNoEntry: false }))
+        for (const [i, { folder, path, existing }] of links.entries()) {
+          checkDrawer(projectDir, folder);
+          mkdirSync(dirname(path), { recursive: true });
+          const stat = lstatSync(path, { throwIfNoEntry: false });
+          if (existing ? !stat?.isDirectory() || inspectBundle(path)?.hash !== oldHash : stat)
             throw new Error("Existing agent skill protected: " + path);
-          renameSync(copy, path);
-          undo.push(() => rmSync(path, { recursive: true, force: true }));
+          if (existing) backUp(path, join(temp, String(i)), undo);
+          const link = relPathFromTo(dirname(path), canonicalDir);
+          try {
+            symlinkSync(link, path, "dir");
+            undo.push(() => {
+              checkDrawer(projectDir, folder);
+              if (!lstatSync(path, { throwIfNoEntry: false })) return;
+              if (resolve(dirname(path), readlinkSync(path)) !== resolve(canonicalDir))
+                throw new Error("Local changes protected: " + path);
+              rmSync(path);
+            });
+          } catch {
+            // On platforms without link privileges, publish a private copy.
+            // Never copy through a path created after the preflight check.
+            const copy = join(temp, "copy-" + i);
+            copyDir(canonicalDir, copy);
+            if (lstatSync(path, { throwIfNoEntry: false }))
+              throw new Error("Existing agent skill protected: " + path);
+            renameSync(copy, path);
+            undo.push(() => {
+              checkDrawer(projectDir, folder);
+              undoPublishedDirectory(path, target);
+            });
+          }
         }
-      }
-      if (writeLock) {
-        const previousHash = replace ? current?.hash : old?.previousHash;
-        latest.skills[skillName] = {
-          source: entry.source,
-          sourceType: "autoskills-registry",
-          computedHash: portable ?? target,
-          ...(v2 ? { bundleHash: target } : {}),
-          ...(v2 && target === entry.bundleHash ? { commit: entry.commitSha } : {}),
-          ...(previousHash ? { previousHash } : {}),
-        };
-        saveLock(projectDir, latest);
-      }
-    } catch (error) {
-      for (const rollback of undo.reverse()) rollback();
-      rmSync(temp, { recursive: true, force: true });
-      throw error;
-    }
-    rmSync(temp, { recursive: true, force: true });
+        if (writeLock) {
+          const previousHash = replace ? current?.hash : old?.previousHash;
+          return {
+            source: entry.source,
+            sourceType: "autoskills-registry",
+            computedHash: portable ?? target,
+            ...(v2 ? { bundleHash: target } : {}),
+            ...(v2 && target === entry.bundleHash ? { commit: entry.commitSha } : {}),
+            ...(previousHash ? { previousHash } : {}),
+          };
+        }
+        return undefined;
+      },
+      replace ? stageSource(source) : undefined,
+    );
   } catch (err) {
     return fail((err as Error).message);
   }
@@ -527,8 +543,8 @@ export async function installAll(
   agents: string[] = [],
   opts: InstallOptions = {},
 ): Promise<InstallAllResult> {
-  if (opts.verbose) return installAllVerbose(skills, agents, opts);
-  if (opts.quiet || !process.stdout.isTTY) return installBatch(skills, agents, opts);
+  if (opts.verbose || opts.quiet || !process.stdout.isTTY)
+    return installBatch(skills, agents, opts);
 
   let frame = 0;
   let completed = 0;
@@ -555,88 +571,59 @@ export async function installAll(
   }
 }
 
-async function installAllVerbose(
-  skills: SkillEntry[],
-  agents: string[] = [],
-  opts: InstallOptions = {},
-): Promise<InstallAllResult> {
-  const sorted = sortByRepo(skills);
-  let installed = 0;
-  let failed = 0;
-  const errors: InstallAllResult["errors"] = [];
-  const securityChecks: InstallSecurityCheck[] = [];
-
-  for (const { skill } of sorted) {
-    log(cyan(`   ◆ ${terminalText(skill)}`));
-    const result = await installSkill(skill, agents, {
-      ...opts,
-      onTrace: (message) => log(dim(`     ${terminalText(message)}`)),
-    });
-
-    if (result.success) {
-      log(green(`     ✔ installed`));
-      installed++;
-      if (result.securityCheck) securityChecks.push(result.securityCheck);
-    } else {
-      log(red(`     ✘ failed`) + dim(` — ${terminalText(result.output)}`));
-      errors.push({
-        name: skill,
-        output: result.output,
-        stderr: result.stderr,
-        exitCode: result.exitCode,
-        command: result.command,
-      });
-      failed++;
-    }
-    log();
-  }
-
-  return { installed, failed, errors, securityChecks };
-}
-
 async function installBatch(
   skills: SkillEntry[],
   agents: string[],
   opts: InstallOptions,
   onProgress?: () => void,
 ): Promise<InstallAllResult> {
-  const CONCURRENCY = 6;
+  const batch = new ProjectEdits(opts.projectDir || process.cwd());
   const sorted = sortByRepo(skills);
-  let installed = 0;
-  let failed = 0;
-  const errors: InstallAllResult["errors"] = [];
-  const securityChecks: InstallSecurityCheck[] = [];
-  let nextIdx = 0;
-
-  async function worker(): Promise<void> {
-    while (nextIdx < sorted.length) {
-      const idx = nextIdx++;
-      const { skill } = sorted[idx];
-      const result = await installSkill(skill, agents, opts);
-
-      if (result.success) {
-        if (!opts.quiet && !onProgress) log(green(`   ✔ ${terminalText(skill)}`));
-        installed++;
-        if (result.securityCheck) securityChecks.push(result.securityCheck);
-      } else {
-        if (!opts.quiet && !onProgress) log(red(`   ✘ ${terminalText(skill)}`) + dim(" — failed"));
-        errors.push({
-          name: skill,
-          output: result.output,
-          stderr: result.stderr,
-          exitCode: result.exitCode,
-          command: result.command,
-        });
-        failed++;
+  const prepared: { skill: string; result: InstallResult }[] = [];
+  const jobs = sorted.values();
+  const options = opts.verbose
+    ? {
+        ...opts,
+        onTrace: (message: string) => log(dim("     " + terminalText(message))),
       }
+    : opts;
+  async function worker() {
+    for (const { skill } of jobs) {
+      if (opts.verbose) log(cyan("   ◆ " + terminalText(skill)));
+      const result = await prepareSkill(batch, skill, agents, options);
+      prepared.push({ skill, result });
       onProgress?.();
     }
   }
+  // Serialize verbose traces. Quiet and interactive installs share six workers.
+  const count = Math.min(opts.verbose ? 1 : 6, sorted.length);
+  await Promise.all(Array.from({ length: count }, worker));
 
-  const workers = Array.from({ length: Math.min(CONCURRENCY, sorted.length) }, () => worker());
-  await Promise.all(workers);
-
-  return { installed, failed, errors, securityChecks };
+  const failures = batch.commit();
+  const errors: InstallAllResult["errors"] = [];
+  const securityChecks: InstallSecurityCheck[] = [];
+  for (const { skill, result } of prepared) {
+    const error = failures.get(parseSkillPath(skill).skillName);
+    const final = error ? installFailure(result.command, error) : result;
+    if (final.success) {
+      if (!opts.quiet && !onProgress) log(green("   ✔ " + terminalText(skill)));
+      if (final.securityCheck) securityChecks.push(final.securityCheck);
+    } else {
+      if (!opts.quiet && !onProgress)
+        log(
+          red("   ✘ " + terminalText(skill)) +
+            dim(" — " + (opts.verbose ? terminalText(final.output) : "failed")),
+        );
+      const { output, stderr, exitCode, command } = final;
+      errors.push({ name: skill, output, stderr, exitCode, command });
+    }
+  }
+  return {
+    installed: prepared.length - errors.length,
+    failed: errors.length,
+    errors,
+    securityChecks,
+  };
 }
 
 // ── Deprecated shim ──────────────────────────────────────────

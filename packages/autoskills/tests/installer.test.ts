@@ -3,6 +3,7 @@ import { ok, equal, deepEqual, throws, rejects, match } from "node:assert/strict
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   rmSync,
@@ -681,6 +682,72 @@ describe("installSkill", () => {
       "second-skill",
     ]);
     equal(result.securityChecks.find((check) => check.name === "second-skill")?.status, "warning");
+  });
+
+  it("rolls back a batch and its agent links if the lock cannot be replaced", async () => {
+    const registryDir = join(tmp.path, "registry");
+    const projectDir = join(tmp.path, "project");
+    const names = ["first", "second"];
+    const entries = names.map((name) => ({
+      name,
+      source: "owner/repo",
+      files: { "SKILL.md": name },
+    }));
+    buildRegistry(registryDir, entries);
+    _setRegistryDir(registryDir);
+    const lock = { version: 2, skills: { external: { sourceType: "github", computedHash: "" } } };
+    writeJson(projectDir, "skills-lock.json", lock);
+    writeFile(projectDir, "skills-lock.json.autoskills.tmp", "other writer");
+    const result = await installAll(
+      names.map((name) => ({ skill: "owner/repo/" + name, sources: [], installed: false })),
+      ["claude-code"],
+      { projectDir, registryDir, quiet: true },
+    );
+    equal(result.installed, 0);
+    equal(result.failed, 2);
+    equal(result.securityChecks.length, 0);
+    deepEqual(readdirSync(join(projectDir, ".agents/skills")), []);
+    deepEqual(readdirSync(join(projectDir, ".claude/skills")), []);
+    equal(
+      readFileSync(join(projectDir, "skills-lock.json.autoskills.tmp"), "utf8"),
+      "other writer",
+    );
+    equal(readFileSync(join(projectDir, "skills-lock.json"), "utf8"), JSON.stringify(lock));
+  });
+
+  it("commits independent successes and preserves a pin edited during batch preparation", async () => {
+    const registryDir = join(tmp.path, "registry");
+    const projectDir = join(tmp.path, "project");
+    const names = ["first", "second", "third"];
+    buildRegistry(
+      registryDir,
+      names.map((name) => ({ name, source: "owner/repo", files: { "SKILL.md": name } })),
+    );
+    _setRegistryDir(registryDir);
+    writeJson(projectDir, "skills-lock.json", { version: 2, skills: {} });
+    const second = { sourceType: "github", source: "another/owner", computedHash: "" };
+    let prepared = 0;
+    const result = await installAll(
+      names.map((name) => ({ skill: "owner/repo/" + name, sources: [], installed: false })),
+      [],
+      {
+        projectDir,
+        registryDir,
+        quiet: true,
+        onTrace(message) {
+          if (message.startsWith("verified bundle:") && ++prepared === names.length)
+            writeJson(projectDir, "skills-lock.json", { version: 2, skills: { second } });
+        },
+      },
+    );
+    equal(result.installed, 2);
+    equal(result.failed, 1);
+    equal(result.errors[0].name, "owner/repo/second");
+    deepEqual(readdirSync(join(projectDir, ".agents/skills")).sort(), ["first", "third"]);
+    const current = JSON.parse(readFileSync(join(projectDir, "skills-lock.json"), "utf8"));
+    deepEqual(Object.keys(current.skills), names);
+    deepEqual(current.skills.second, second);
+    equal(current.version, 2);
   });
 
   it("installs from the local registry without fetching", async () => {

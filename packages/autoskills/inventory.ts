@@ -4,9 +4,6 @@ import {
   type Dirent,
   readdirSync,
   readlinkSync,
-  renameSync,
-  mkdtempSync,
-  rmdirSync,
   rmSync,
   statSync,
   realpathSync,
@@ -14,15 +11,9 @@ import {
   mkdirSync,
   symlinkSync,
 } from "node:fs";
+import { backUp, ProjectEdits } from "./project-edits.ts";
 import { homedir } from "node:os";
-import {
-  readLock,
-  saveLock,
-  inspectBundle,
-  checkDrawer,
-  lockedBundleHash,
-  digest,
-} from "./integrity.ts";
+import { readLock, inspectBundle, checkDrawer, lockedBundleHash, digest } from "./integrity.ts";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 
 import { isInside, realChild, readRegularFile } from "./files.ts";
@@ -842,42 +833,15 @@ export function setSkillAgent(
 
 /** Remove skills completely: the original first, then whatever links or copies remain. */
 export function uninstallSkills(ids: string[], opts: InventoryOptions): RemoveResult {
-  const result: RemoveResult = { removed: [], errors: [] };
   const { skills } = scanInstalledSkills(opts, { includeFiles: false });
   const byId = new Map(skills.map((skill) => [skill.id, skill]));
   const library = new Map(buildLibrary(skills, opts).map((skill) => [skill.id, skill]));
-  for (const id of new Set(ids)) {
-    try {
-      const skill = library.get(id);
-      if (!skill) throw new Error("Skill not found. Reload and try again");
-      if (skill.plugin) throw new Error("Managed by " + skill.plugin);
-      // Copies made on machines without link privileges can be edited
-      // independently. Check every copy before removing the shared original.
-      if (byId.get(id)?.managed) {
-        const copies = skill.placements.filter(
-          (p) => p.drawer !== ".agents" && p.kind !== "symlink",
-        );
-        if (copies.length) {
-          const hash = lockedBundleHash(readLock(opts.projectDir), skill.folder);
-          for (const copy of copies) {
-            checkDrawer(opts.projectDir, copy.drawer);
-            if (!hash || copy.kind !== "folder" || inspectBundle(copy.path)?.hash !== hash)
-              throw new Error("Local changes protected: " + copy.path);
-          }
-        }
-      }
-      // The first removal may also unlink the other placements. Recheck
-      // each remaining entry on disk before removing it.
-      for (const placement of skill.placements) {
-        if (placement.id !== id && !lstatSync(placement.path, { throwIfNoEntry: false })) continue;
-        removePlacement(byId.get(placement.id)!, opts, "uninstall");
-      }
-      result.removed.push(id);
-    } catch (error) {
-      result.errors.push({ id, error: (error as Error).message });
-    }
-  }
-  return result;
+  return removeSelection(new Set(ids), opts, "uninstall", (id) => {
+    const skill = library.get(id);
+    if (!skill) throw new Error("Skill not found. Reload and try again");
+    if (skill.plugin) throw new Error("Managed by " + skill.plugin);
+    return skill.placements.map((placement) => byId.get(placement.id)!);
+  });
 }
 
 export function findInstalledSkill(id: string, opts: InventoryOptions): InstalledSkill | null {
@@ -969,20 +933,11 @@ function unlinkBrokenLink(path: string) {
   throw new Error("Link target now exists");
 }
 
-function removePlacement(
-  skill: InstalledSkill,
-  opts: InventoryOptions,
-  mode: "uninstall" | "broken-links",
-) {
+function checkPlacement(skill: InstalledSkill, opts: InventoryOptions) {
   const plugin = pluginName(skill.drawer);
   const root = skill.scope === "project" ? resolve(opts.projectDir) : resolveHomeDir(opts.homeDir);
   if (!isInside(realpathSync(root), realpathSync(dirname(skill.path))))
     throw new Error("Outside project or home");
-  if (mode === "broken-links") {
-    // Never cascade link cleanup into agent copies or the project lock.
-    unlinkBrokenLink(skill.path);
-    return;
-  }
   if (plugin) throw new Error("Managed by " + plugin);
   if (!isSafeSkillPath(skill.path, opts))
     throw new Error("refusing to delete path outside a skills drawer");
@@ -996,67 +951,139 @@ function removePlacement(
         : stat.isDirectory() && existsSync(join(skill.path, "SKILL.md"));
   if (!sameKind) throw new Error("Skill changed. Reload and try again");
 
-  const name = basename(skill.path);
-  const canonical = skill.scope === "project" && skill.drawer === ".agents";
-  const lock = canonical ? readLock(root) : null;
-  const record = lock?.skills[name];
-  const managed = record?.sourceType === "autoskills-registry";
-  const hash = managed ? lockedBundleHash(lock, name) : undefined;
-  if (managed && (hash || lock?.version === 2)) {
-    const portable = lock?.version === 2 && !!record.bundleHash;
-    const current = inspectBundle(skill.path, portable);
-    if (
-      !current ||
-      current.hash !== hash ||
-      (portable && current.portableHash !== record.computedHash)
-    )
-      throw new Error("Local changes protected");
-  }
-  if (lock && Object.hasOwn(lock.skills, name)) {
-    // Keep a recoverable original until the lockfile replacement succeeds.
-    const temp = mkdtempSync(join(dirname(skill.path), ".autoskills-"));
-    const backup = join(temp, "original");
-    try {
-      renameSync(skill.path, backup);
-      delete lock.skills[name];
-      saveLock(root, lock);
-    } catch (error) {
-      if (lstatSync(backup, { throwIfNoEntry: false })) {
-        if (lstatSync(skill.path, { throwIfNoEntry: false }))
-          throw new Error("Skill changed during removal. Original retained at " + backup, {
-            cause: error,
-          });
-        renameSync(backup, skill.path);
-      }
-      rmdirSync(temp);
-      throw error;
-    }
-    rmSync(temp, { recursive: true });
-  } else if (stat.isDirectory()) rmSync(skill.path, { recursive: true });
+  return stat;
+}
+
+function removeCopy(skill: InstalledSkill, opts: InventoryOptions, hash?: string) {
+  const stat = checkPlacement(skill, opts);
+  if (
+    hash &&
+    !stat.isSymbolicLink() &&
+    (!stat.isDirectory() || inspectBundle(skill.path)?.hash !== hash)
+  )
+    throw new Error("Local changes protected: " + skill.path);
+  if (stat.isDirectory()) rmSync(skill.path, { recursive: true });
   else unlinkSync(skill.path);
-  if (canonical) removeProjectAgentLinks(root, name, skill.path, hash);
+}
+
+type RemoveMode = "uninstall" | "broken-links";
+
+/** Publish removals before unlinking agent copies. An edited skill fails
+ * independently; a failed lock replacement restores every staged original. */
+function removeSelection(
+  ids: ReadonlySet<string>,
+  opts: InventoryOptions,
+  mode: RemoveMode,
+  placementsFor: (id: string) => InstalledSkill[],
+  reviewedPins?: ReadonlyMap<string, string | undefined>,
+): RemoveResult {
+  const root = resolve(opts.projectDir);
+  const batch = new ProjectEdits(root);
+  const pending = new Map<string, { name: string; finish: () => void }>();
+  const errors = new Map<string, string>();
+  for (const id of ids) {
+    try {
+      const placements = placementsFor(id);
+      const first = placements[0];
+      if (mode === "broken-links") {
+        const base = first.scope === "project" ? root : resolveHomeDir(opts.homeDir);
+        if (!isInside(realpathSync(base), realpathSync(dirname(first.path))))
+          throw new Error("Outside project or home");
+        unlinkBrokenLink(first.path);
+        continue;
+      }
+
+      const shared = placements.find((p) => p.scope === "project" && p.drawer === ".agents");
+      const original = shared ?? first;
+      const name = basename(original.path);
+      const copies = placements.filter((p) => p !== original);
+      const lock = shared ? batch.lock : null;
+      const record = lock && Object.hasOwn(lock.skills, name) ? lock.skills[name] : null;
+      const managed = record?.sourceType === "autoskills-registry";
+      const hash = managed ? lockedBundleHash(lock, name) : undefined;
+      if (reviewedPins && (!managed || !hash || reviewedPins.get(name) !== hash))
+        throw new Error("Locked version changed since review. Review the plan again.");
+      const finish = () => {
+        if (shared) removeProjectAgentLinks(root, name, shared.path, hash);
+        for (const copy of copies) {
+          if (lstatSync(copy.path, { throwIfNoEntry: false })) removeCopy(copy, opts, hash);
+        }
+      };
+      if (!record) {
+        removeCopy(original, opts);
+        finish();
+        continue;
+      }
+
+      batch.stage(name, (temp, undo) => {
+        checkPlacement(original, opts);
+        if (managed && (hash || lock?.version === 2)) {
+          const portable = lock?.version === 2 && !!record.bundleHash;
+          const current = inspectBundle(original.path, portable);
+          if (
+            !current ||
+            current.hash !== hash ||
+            (portable && current.portableHash !== record.computedHash)
+          )
+            throw new Error("Local changes protected");
+        }
+        // Independent copies may have been edited on hosts without symlink privileges.
+        if (managed)
+          for (const copy of copies) {
+            if (copy.kind === "symlink") continue;
+            checkPlacement(copy, opts);
+            if (!hash || copy.kind !== "folder" || inspectBundle(copy.path)?.hash !== hash)
+              throw new Error("Local changes protected: " + copy.path);
+          }
+        backUp(original.path, join(temp, "original"), undo);
+        return null;
+      });
+      pending.set(id, { name, finish });
+    } catch (error) {
+      errors.set(id, (error as Error).message);
+    }
+  }
+
+  const failures = batch.commit();
+  for (const [id, { name, finish }] of pending) {
+    const error = failures.get(name);
+    if (error) errors.set(id, error);
+    else
+      try {
+        finish();
+      } catch (error) {
+        errors.set(id, (error as Error).message);
+      }
+  }
+  const result: RemoveResult = { removed: [], errors: [] };
+  for (const id of ids) {
+    const error = errors.get(id);
+    if (error) result.errors.push({ id, error });
+    else result.removed.push(id);
+  }
+  return result;
 }
 
 export function removeInstalledSkills(
   ids: string[],
   opts: InventoryOptions,
-  mode: "uninstall" | "broken-links" = "uninstall",
+  mode: RemoveMode = "uninstall",
+  reviewedPins?: ReadonlyMap<string, string | undefined>,
 ): RemoveResult {
   const wanted = new Set(ids);
-  const { skills } = scanPaths(opts, { ids: wanted, includeFiles: false });
+  const { skills } = scanPaths(opts, { ids: wanted, includeFiles: false, lock: null });
   const byId = new Map(skills.map((skill) => [skill.id, skill]));
-  const result: RemoveResult = { removed: [], errors: [] };
-  for (const id of wanted) {
-    try {
+  return removeSelection(
+    wanted,
+    opts,
+    mode,
+    (id) => {
       const skill = byId.get(id);
       if (!skill) throw new Error("skill not found");
-      removePlacement(skill, opts, mode);
-      result.removed.push(id);
-    } catch (err) {
-      result.errors.push({ id, error: (err as Error).message });
-    }
-  }
-  return result;
+      return [skill];
+    },
+    reviewedPins,
+  );
 }
 
 export function resolveHomeDir(homeDir?: string): string {

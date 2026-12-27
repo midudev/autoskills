@@ -314,6 +314,47 @@ describe("removeInstalledSkills", () => {
     equal(lock.skills.gone, undefined);
   });
 
+  it("restores shared originals before touching their links when a bulk lock write fails", () => {
+    const opts = { projectDir: tmp.path, homeDir: tmp.path };
+    const paths = ["one", "two"].map((name) => writeSkill(tmp.path, ".agents/skills", name));
+    const ids = paths.map(skillIdForPath);
+    const link = join(tmp.path, ".claude/skills/one");
+    mkdirSync(join(tmp.path, ".claude/skills"), { recursive: true });
+    symlinkSync(paths[0], link, "junction");
+    const pin = (path: string) => ({
+      sourceType: "autoskills-registry",
+      computedHash: inspectBundle(path)!.hash,
+    });
+    const lock = { version: 1, skills: { one: pin(paths[0]), two: pin(paths[1]) } };
+    writeJson(tmp.path, "skills-lock.json", lock);
+    writeFile(tmp.path, "skills-lock.json.autoskills.tmp", "unrelated");
+    for (const remove of [removeInstalledSkills, uninstallSkills]) {
+      const { removed, errors } = remove(ids, opts);
+      deepStrictEqual(removed, []);
+      deepStrictEqual(
+        errors.map((e) => e.id),
+        ids,
+      );
+      equal(readFileSync(join(tmp.path, "skills-lock.json"), "utf8"), JSON.stringify(lock));
+      equal(readFileSync(join(tmp.path, "skills-lock.json.autoskills.tmp"), "utf8"), "unrelated");
+      ok(existsSync(link));
+      deepStrictEqual(paths.map(pin), Object.values(lock.skills));
+    }
+  });
+
+  it("preserves a skill that no longer has the reviewed pin on removal", () => {
+    const opts = { projectDir: tmp.path, homeDir: tmp.path };
+    const path = writeSkill(tmp.path, ".agents/skills", "edited");
+    const edited = { sourceType: "autoskills-registry", computedHash: inspectBundle(path)!.hash };
+    const pins = new Map([["edited", "0".repeat(64)]]);
+    for (const skills of [{}, { edited }]) {
+      writeJson(tmp.path, "skills-lock.json", { version: 1, skills });
+      const result = removeInstalledSkills([skillIdForPath(path)], opts, "uninstall", pins);
+      match(result.errors[0].error, /changed since review/);
+      ok(existsSync(path));
+    }
+  });
+
   it("returns an error for unknown ids and leaves files in place", () => {
     const project = join(tmp.path, "project");
     const home = join(tmp.path, "home");

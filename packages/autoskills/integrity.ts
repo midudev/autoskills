@@ -1,5 +1,14 @@
-import { createHash, hash, randomUUID } from "node:crypto";
-import { lstatSync, readdirSync, renameSync, writeFileSync, rmSync } from "node:fs";
+import { createHash, hash } from "node:crypto";
+import {
+  closeSync,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  renameSync,
+  writeFileSync,
+  rmSync,
+} from "node:fs";
 import { join } from "node:path";
 import { readRegularFile } from "./files.ts";
 
@@ -16,12 +25,14 @@ export interface Lock {
   skills: Record<string, LockedSkill>;
 }
 
+const MAX_LOCK_BYTES = 8 * 1024 * 1024;
+
 export function readLock(dir: string): Lock | null {
   const path = join(dir, "skills-lock.json");
   const stat = lstatSync(path, { throwIfNoEntry: false });
   if (!stat) return null;
   if (!stat.isFile()) throw new Error("Expected a regular skills-lock.json");
-  const lock = JSON.parse(readRegularFile(path, 8 * 1024 * 1024).toString("utf8"));
+  const lock = JSON.parse(readRegularFile(path, MAX_LOCK_BYTES).toString("utf8"));
   if (
     (lock?.version !== 1 && lock?.version !== 2) ||
     !lock.skills ||
@@ -52,24 +63,45 @@ export function lockedBundleHash(lock: Lock | null, name: string) {
   return record?.computedHash;
 }
 
-export function saveLock(dir: string, lock: Lock) {
+// Claim a single, exclusive temporary file before the last read. A second
+// AutoSkills writer cannot silently replace a sibling's changes. Never remove
+// a temporary file we didn't create, even if a stale one blocks the update.
+export function updateLock(dir: string, edit: (lock: Lock) => void) {
   const path = join(dir, "skills-lock.json");
-  const stat = lstatSync(path, { throwIfNoEntry: false });
-  if (stat && !stat.isFile()) throw new Error("Expected a regular skills-lock.json");
-  const temp = path + "." + randomUUID();
-  lock.skills = Object.fromEntries(
-    Object.keys(lock.skills)
-      .sort()
-      .map((k) => [k, lock.skills[k]]),
-  );
+  const temp = path + ".autoskills.tmp";
+  const before = lstatSync(path, { throwIfNoEntry: false });
+  if (before && !before.isFile()) throw new Error("Expected a regular skills-lock.json");
+  const fd = openSync(temp, "wx", before ? before.mode & 0o777 : 0o644);
+  const own = fstatSync(fd);
+  let published = false;
   try {
-    writeFileSync(temp, JSON.stringify(lock, null, 2) + "\n", {
-      flag: "wx",
-      mode: stat ? stat.mode & 0o777 : 0o644,
-    });
+    try {
+      const lock: Lock = readLock(dir) ?? { version: 1, skills: {} };
+      edit(lock);
+      lock.skills = Object.fromEntries(
+        Object.keys(lock.skills)
+          .sort()
+          .map((name) => [name, lock.skills[name]]),
+      );
+      const data = JSON.stringify(lock, null, 2) + "\n";
+      if (Buffer.byteLength(data) > MAX_LOCK_BYTES) throw new Error("skills-lock.json too large");
+      writeFileSync(fd, data);
+    } finally {
+      closeSync(fd);
+    }
+    const after = lstatSync(path, { throwIfNoEntry: false });
+    if (
+      after?.ino !== before?.ino ||
+      after?.ctimeMs !== before?.ctimeMs ||
+      after?.size !== before?.size ||
+      lstatSync(temp).ino !== own.ino
+    )
+      throw new Error("skills-lock.json changed during update");
     renameSync(temp, path);
+    published = true;
   } finally {
-    rmSync(temp, { force: true });
+    if (!published && lstatSync(temp, { throwIfNoEntry: false })?.ino === own.ino)
+      rmSync(temp, { force: true });
   }
 }
 
