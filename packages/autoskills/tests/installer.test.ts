@@ -189,12 +189,12 @@ describe("verified bundles", () => {
     _setRegistryDir(null);
   });
 
-  function fixture() {
+  function fixture(fileCount = 9) {
     const registry = join(tmp.path, "registry");
     const projectDir = join(tmp.path, "project");
     const registryDir = join(tmp.path, "manifest-only");
     const files: Record<string, string> = { "SKILL.md": "# Hello\r\n" };
-    for (let i = 0; i < MIN_PACK_FILES; i++) files["notes/" + i + ".md"] = "page " + i;
+    for (let i = 0; i < fileCount - 1; i++) files["notes/" + i + ".md"] = "page " + i;
     buildRegistry(registry, [{ name: "test", source: "owner/repo", files }]);
     _setRegistryDir(registry);
     const entry: RegistryEntry = JSON.parse(readFileSync(join(registry, "index.json"), "utf8"))
@@ -202,6 +202,23 @@ describe("verified bundles", () => {
     const packed = packBundle(registry, "test", entry);
     return { entry, registry, projectDir, registryDir, packed };
   }
+
+  it("uses a single request even for the smallest multi-file skill", async () => {
+    const { entry, registryDir, projectDir, packed } = fixture(2);
+    equal(entry.files.length, MIN_PACK_FILES);
+    const urls: string[] = [];
+    const result = await installSkill(entry.skillPath, [], {
+      projectDir,
+      registryDir,
+      fetchImpl: (async (url) => {
+        urls.push(String(url));
+        return new Response(packed);
+      }) as typeof fetch,
+    });
+    ok(result.success, result.output);
+    deepEqual(urls, ["https://autoskills.sh/bundles/v1/" + entry.bundleHash + ".bin"]);
+    equal(inspectBundle(join(projectDir, ".agents/skills/test"))?.hash, entry.bundleHash);
+  });
 
   it("uses one credential-free request and rechecks cached bytes offline across CLI versions", async () => {
     const { entry, registry, packed, projectDir, registryDir } = fixture();

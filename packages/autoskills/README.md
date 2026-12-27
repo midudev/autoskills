@@ -106,7 +106,7 @@ Informational notes require no extra confirmation. File integrity checks always 
 
 ### Downloads and cache
 
-The CLI first checks local registry files and the cache. For skills with eight or more files, the default registry can serve one compressed download at `https://autoskills.sh/bundles/v1/<bundleHash>.bin`. This request sends the bundle hash without credentials. The CLI takes paths from its own manifest and verifies each file before installation. If the bundle is unavailable or invalid, the CLI tries individual files from the matching GitHub release tag and then `main`, using the same hashes.
+The CLI first checks local registry files and the cache. For skills with two or more files, the default registry can serve one compressed download at `https://autoskills.sh/bundles/v1/<bundleHash>.bin`. This request sends the bundle hash without credentials. The CLI takes paths from its own manifest and verifies each file before installation. For single files, or if the bundle is unavailable or invalid, the CLI tries individual files from the matching GitHub release tag and then `main`, using the same hashes.
 
 - Set `AUTOSKILLS_REGISTRY_BASE_URL` to an HTTP or HTTPS directory containing `<skill>/<file>` to use a mirror. HTTPS is recommended. An explicit mirror bypasses the bundle service and GitHub fallback. The CLI never forwards GitHub tokens to custom mirrors or follows download redirects.
 - Set `AUTOSKILLS_CACHE_DIR` to a dedicated directory to override `~/.cache/autoskills/skills-registry`. Cached files are verified again on use. Keep the cache if you need older pins offline. The `--clear-cache` command stops if it finds unrelated entries.

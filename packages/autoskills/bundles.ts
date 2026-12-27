@@ -4,7 +4,8 @@ import { digest, MAX_FILE_BYTES } from "./integrity.ts";
 import { manifestFiles, readRegistryFiles, verifyBundleHash } from "./registry-files.ts";
 import type { RegistryEntry } from "./installer.ts";
 
-export const MIN_PACK_FILES = 8;
+// A single raw file already takes only one request.
+export const MIN_PACK_FILES = 2;
 export const MAX_PACK_BYTES = 20 * 1024 * 1024;
 const MAX_UNPACKED_BYTES = 32 * 1024 * 1024;
 
