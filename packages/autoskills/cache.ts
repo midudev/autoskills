@@ -55,7 +55,8 @@ export function clearAutoskillsCache() {
             ? child.name.startsWith(".pack-v1-")
             : child.isDirectory() &&
               !child.name.startsWith(".") &&
-              lstatSync(join(dir, child.name, "SKILL.md"), { throwIfNoEntry: false })?.isFile(),
+              (lstatSync(join(dir, child.name, "SKILL.md"), { throwIfNoEntry: false })?.isFile() ||
+                inspectBundle(join(dir, child.name))?.hash === entry.name),
         )
       )
         continue;

@@ -6,6 +6,7 @@ import type { RegistryEntry } from "./installer.ts";
 
 export const HASH = /^[a-f0-9]{64}$/;
 const device = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i;
+const sourcePath = /^[\w-][\w.-]*\/[\w-][\w.-]*$/;
 
 export function assertSkillName(name: string) {
   if (
@@ -37,12 +38,13 @@ export function registryPath(input: string): string {
   return file;
 }
 
-/** Validate all names before using any of them to address the filesystem or network. */
-export function manifestFiles(name: string, entry: RegistryEntry) {
+/** Validate catalog metadata before using it in a report or addressing a skill. */
+export function checkEntry(name: string, entry: RegistryEntry) {
   assertSkillName(name);
   if (
     !entry ||
-    !/^[\w-][\w.-]*\/[\w-][\w.-]*$/.test(entry.source) ||
+    typeof entry.source !== "string" ||
+    !sourcePath.test(entry.source) ||
     entry.skillPath !== entry.source + "/" + name ||
     !Array.isArray(entry.files) ||
     !entry.files.length ||
@@ -52,6 +54,11 @@ export function manifestFiles(name: string, entry: RegistryEntry) {
   ) {
     throw new Error("Invalid registry entry for " + name);
   }
+}
+
+/** Validate every file before addressing the filesystem or network. */
+export function manifestFiles(name: string, entry: RegistryEntry) {
+  checkEntry(name, entry);
   return checkedPaths(entry.files, entry.sha256);
 }
 

@@ -19,7 +19,7 @@ import { readRegularFile } from "./files.ts";
 import { checkDrawer, inspectBundle, lockedBundleHash, readLock, saveLock } from "./integrity.ts";
 import { parseSkillPath } from "./lib.ts";
 import {
-  assertSkillName,
+  checkEntry,
   manifestFiles,
   readRegistryFiles,
   verifyBundleHash,
@@ -92,11 +92,7 @@ export function loadRegistry(): Registry | null {
     ) as Registry;
     if (!body?.skills || typeof body.skills !== "object" || Array.isArray(body.skills))
       throw new Error("Invalid registry");
-    for (const [name, entry] of Object.entries(body.skills)) {
-      assertSkillName(name);
-      if (entry?.skillPath !== entry?.source + "/" + name || !Array.isArray(entry.files))
-        throw new Error("Invalid registry entry");
-    }
+    for (const [name, entry] of Object.entries(body.skills)) checkEntry(name, entry);
     _cachedRegistry = body;
     return body;
   } catch {
@@ -181,6 +177,10 @@ function getInstallRegistryDir(opts: InstallOptions): string {
   return opts.registryDir || getRegistryDir();
 }
 
+function stringList(value: unknown) {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
 export function securityCheckForEntry(
   skillName: string,
   entry: RegistryEntry,
@@ -188,8 +188,14 @@ export function securityCheckForEntry(
   if (
     !entry.review ||
     !["approved", "flagged"].includes(entry.review.status) ||
+    !stringList(entry.review.flags) ||
+    typeof entry.review.summary !== "string" ||
+    typeof entry.review.model !== "string" ||
+    !entry.review.model.trim() ||
     (entry.securityCheck &&
-      !["ok", "info", "warning", "pending"].includes(entry.securityCheck.status)) ||
+      (!["ok", "info", "warning", "pending"].includes(entry.securityCheck.status) ||
+        typeof entry.securityCheck.summary !== "string" ||
+        !stringList(entry.securityCheck.findings))) ||
     entry.review.model === "none" ||
     entry.review.summary?.includes("review skipped")
   ) {
@@ -198,6 +204,16 @@ export function securityCheckForEntry(
       status: "pending",
       summary: "AI review pending. Integrity checks still apply.",
       findings: [],
+    };
+  }
+  // Older approved reviews can include notes. Only a flagged review
+  // contradicts an explicit "ok" from the second pass.
+  if (entry.securityCheck?.status === "ok" && entry.review.status === "flagged") {
+    return {
+      name: skillName,
+      status: "warning",
+      summary: entry.review.summary,
+      findings: [...new Set([...entry.review.flags, ...entry.securityCheck.findings])],
     };
   }
   if (entry.securityCheck) {
@@ -211,7 +227,7 @@ export function securityCheckForEntry(
 
   return {
     name: skillName,
-    status: entry.review?.status === "flagged" ? "warning" : "ok",
+    status: entry.review.status === "flagged" ? "warning" : "ok",
     summary:
       entry.review?.summary ||
       (entry.review?.status === "flagged"

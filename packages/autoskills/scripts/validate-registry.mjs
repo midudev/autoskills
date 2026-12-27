@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 
-import { verifyRegistryEntry } from "../installer.ts";
-import { existsSync, readFileSync } from "node:fs";
+import { securityCheckForEntry, verifyRegistryEntry } from "../installer.ts";
+import { readRegularFile } from "../files.ts";
+import { log, terminalText } from "../colors.ts";
+import { existsSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -47,7 +49,7 @@ function main() {
     throw new Error(`Registry manifest not found: ${MANIFEST_PATH}`);
   }
 
-  const manifest = JSON.parse(readFileSync(MANIFEST_PATH, "utf-8"));
+  const manifest = JSON.parse(readRegularFile(MANIFEST_PATH, 32 * 1024 * 1024).toString("utf8"));
   const registrySkills = manifest.skills || {};
   const { declared, conflicts } = collectDeclaredSkills();
   const errors = [];
@@ -69,14 +71,16 @@ function main() {
       );
     }
 
+    const check = securityCheckForEntry(skillName, entry);
     if (
       !entry.review ||
-      ((entry.review.model === "none" || entry.review.summary?.includes("review skipped")) &&
-        entry.review.status !== "pending") ||
-      (entry.review.status === "pending" && entry.securityCheck?.status === "ok")
+      (check.status === "pending") !== (entry.review.status === "pending") ||
+      (entry.securityCheck && entry.securityCheck.status !== check.status)
     ) {
       errors.push(skillName + ": missing or inconsistent review status");
     }
+    if (!Array.isArray(entry.files) || !entry.files.includes("SKILL.md"))
+      errors.push(skillName + ": missing SKILL.md");
     const result = verifyRegistryEntry(skillName, entry, REGISTRY_DIR);
     if (!result.ok) errors.push(skillName + ": " + result.reason);
   }
@@ -89,12 +93,12 @@ function main() {
 
   if (errors.length > 0) {
     console.error("\nRegistry validation failed:");
-    for (const error of errors) console.error(`- ${error}`);
+    for (const error of errors) console.error(`- ${terminalText(error)}`);
     console.error(`\nChecked manifest: ${relative(process.cwd(), MANIFEST_PATH)}`);
     process.exit(1);
   }
 
-  console.log(
+  log(
     `Registry validation passed: ${declared.size} declared skill${declared.size === 1 ? "" : "s"} are installable.`,
   );
 }

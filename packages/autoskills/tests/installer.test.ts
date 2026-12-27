@@ -18,6 +18,7 @@ import {
   agentFolderFor,
   installAll,
   installSkill,
+  securityCheckForEntry,
   securityCheckForSkillPath,
   verifyRegistryEntry,
   _setRegistryDir,
@@ -238,6 +239,35 @@ describe("verified bundles", () => {
     equal(requests.length, 1);
     writeFile(cache(), entry.bundleHash + "/.pack-v1-test", "corrupt");
     equal(readCachedPack("test", entry.bundleHash), null);
+  });
+
+  it("keeps historical notes and never treats incomplete or contradictory reviews as safe", () => {
+    const { entry } = fixture();
+    const review = { ...entry.review, flags: ["review note"] };
+    const securityCheck = {
+      status: "ok" as const,
+      summary: "review",
+      findings: ["review note"],
+      checkedAt: "today",
+    };
+    const check = (status: RegistryEntry["review"]["status"], model: string) =>
+      securityCheckForEntry("test", {
+        ...entry,
+        review: { ...review, status, model },
+        securityCheck,
+      });
+    equal(check("approved", "test").status, "ok");
+    equal(check("approved", "").status, "pending");
+    equal(check("pending", "none").status, "pending");
+    equal(check("flagged", "test").status, "warning");
+    deepEqual(check("flagged", "test").findings, ["review note"]);
+    equal(
+      securityCheckForEntry("test", {
+        ...entry,
+        review: { ...review, summary: null } as unknown as RegistryEntry["review"],
+      }).status,
+      "pending",
+    );
   });
 
   it("rejects malformed, oversized and modified records, including trailing bytes", async () => {
@@ -766,6 +796,7 @@ describe("installSkill", () => {
           return fetchFromRegistry(regDir)(url);
         }) as typeof fetch,
       });
+      ok(clearAutoskillsCache().removed);
     } finally {
       if (prevCacheDir === undefined) delete process.env.AUTOSKILLS_CACHE_DIR;
       else process.env.AUTOSKILLS_CACHE_DIR = prevCacheDir;
