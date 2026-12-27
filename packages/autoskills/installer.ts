@@ -10,15 +10,23 @@ import {
   readdirSync,
   rmSync,
   symlinkSync,
-  writeFileSync,
 } from "node:fs";
-import { createHash } from "node:crypto";
+
 import { dirname, join, relative, resolve } from "node:path";
-import { homedir } from "node:os";
+
 import { fileURLToPath } from "node:url";
 
 import { checkDrawer, inspectBundle, lockedBundleHash, readLock, saveLock } from "./integrity.ts";
 import { parseSkillPath } from "./lib.ts";
+import {
+  assertSkillName,
+  manifestFiles,
+  readRegistryFiles,
+  verifyBundleHash,
+} from "./registry-files.ts";
+import { cacheBundle, cachedBundle, readCachedPack, savePack, writeBundle } from "./cache.ts";
+export { cachedBundle, getAutoskillsCacheDir, clearAutoskillsCache } from "./cache.ts";
+import { downloadFiles } from "./downloads.ts";
 import type { SkillEntry } from "./lib.ts";
 import { AGENT_FOLDER_MAP } from "./skills-map.ts";
 import { log, write, dim, green, cyan, red, HIDE_CURSOR, SHOW_CURSOR, SPINNER } from "./colors.ts";
@@ -26,7 +34,6 @@ import { log, write, dim, green, cyan, red, HIDE_CURSOR, SHOW_CURSOR, SPINNER } 
 // ── Registry ─────────────────────────────────────────────────
 
 const DEFAULT_REGISTRY_RAW_BASE_URL_PREFIX = "https://raw.githubusercontent.com/midudev/autoskills";
-const GITHUB_TOKEN = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || "";
 
 export interface RegistryEntry {
   source: string;
@@ -75,7 +82,9 @@ function getPackageVersion(): string | null {
         _cachedPackageVersion = pkg.version;
         return _cachedPackageVersion;
       }
-    } catch {}
+    } catch {
+      // Try the parent package when running a compiled bundle.
+    }
   }
 
   _cachedPackageVersion = null;
@@ -100,6 +109,13 @@ export function loadRegistry(): Registry | null {
   const manifestPath = join(getRegistryDir(), "index.json");
   try {
     const body = JSON.parse(readFileSync(manifestPath, "utf-8")) as Registry;
+    if (!body?.skills || typeof body.skills !== "object" || Array.isArray(body.skills))
+      throw new Error("Invalid registry");
+    for (const [name, entry] of Object.entries(body.skills)) {
+      assertSkillName(name);
+      if (entry?.skillPath !== entry?.source + "/" + name || !Array.isArray(entry.files))
+        throw new Error("Invalid registry entry");
+    }
     _cachedRegistry = body;
     return body;
   } catch {
@@ -116,35 +132,19 @@ export function _setRegistryDir(dir: string | null): void {
 
 // ── Integrity ────────────────────────────────────────────────
 
-function sha256File(path: string): string {
-  return createHash("sha256").update(readFileSync(path)).digest("hex");
-}
-
 export function verifyRegistryEntry(
   skillName: string,
   entry: RegistryEntry,
   registryDir: string = getRegistryDir(),
 ): { ok: boolean; reason?: string } {
-  const skillDir = join(registryDir, skillName);
-  if (!existsSync(skillDir)) {
-    return { ok: false, reason: `missing directory ${skillDir}` };
+  try {
+    const files = manifestFiles(skillName, entry);
+    readRegistryFiles(join(registryDir, skillName), files);
+    verifyBundleHash(files, entry.bundleHash);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, reason: (error as Error).message };
   }
-  for (const rel of entry.files) {
-    const normalizedRel = normalizeRegistryRelPath(rel);
-    const abs = join(skillDir, ...normalizedRel.split("/"));
-    if (!existsSync(abs)) {
-      return { ok: false, reason: `missing file ${normalizedRel}` };
-    }
-    const expected = entry.sha256[rel] || entry.sha256[normalizedRel];
-    if (!expected) {
-      return { ok: false, reason: `no recorded hash for ${normalizedRel}` };
-    }
-    const actual = sha256File(abs);
-    if (actual !== expected) {
-      return { ok: false, reason: `hash mismatch for ${normalizedRel}` };
-    }
-  }
-  return { ok: true };
 }
 
 // ── Install ──────────────────────────────────────────────────
@@ -184,14 +184,6 @@ function relPathFromTo(from: string, to: string): string {
   return rel.split("\\").join("/");
 }
 
-function normalizeRegistryRelPath(rel: string): string {
-  return rel.split("\\").join("/");
-}
-
-function sha256Buffer(buf: Buffer): string {
-  return createHash("sha256").update(buf).digest("hex");
-}
-
 function getRegistryRawBaseUrls(opts: InstallOptions): string[] {
   const configured = opts.registryBaseUrl || process.env.AUTOSKILLS_REGISTRY_BASE_URL;
   if (configured) return [configured.replace(/\/+$/, "")];
@@ -211,27 +203,12 @@ function getInstallRegistryDir(opts: InstallOptions): string {
   return opts.registryDir || getRegistryDir();
 }
 
-export function getAutoskillsCacheDir(): string {
-  return (
-    process.env.AUTOSKILLS_CACHE_DIR || join(homedir(), ".cache", "autoskills", "skills-registry")
-  );
-}
-
-export function clearAutoskillsCache(): { cacheDir: string; removed: boolean } {
-  const cacheDir = getAutoskillsCacheDir();
-  const removed = existsSync(cacheDir);
-  rmSync(cacheDir, { recursive: true, force: true });
-  return { cacheDir, removed };
-}
-
-function getCacheRegistryDir(entry: RegistryEntry): string {
-  return join(getAutoskillsCacheDir(), entry.bundleHash);
-}
-
 function securityCheckForEntry(skillName: string, entry: RegistryEntry): InstallSecurityCheck {
   if (
     !entry.review ||
-    entry.review.status === "pending" ||
+    !["approved", "flagged"].includes(entry.review.status) ||
+    (entry.securityCheck &&
+      !["ok", "info", "warning", "pending"].includes(entry.securityCheck.status)) ||
     entry.review.model === "none" ||
     entry.review.summary?.includes("review skipped")
   ) {
@@ -268,158 +245,57 @@ export function securityCheckForSkillPath(skillPath: string): InstallSecurityChe
   if (!skillName) return null;
 
   const registry = loadRegistry();
-  const entry = registry?.skills[skillName];
-  if (!entry) return null;
+  const entry =
+    registry && Object.hasOwn(registry.skills, skillName) ? registry.skills[skillName] : null;
+  if (!entry || entry.skillPath !== skillPath) return null;
 
   return securityCheckForEntry(skillName, entry);
 }
 
-function encodeRawPath(skillName: string, rel: string): string {
-  return [skillName, ...normalizeRegistryRelPath(rel).split("/")].map(encodeURIComponent).join("/");
-}
-
-function githubDownloadHeaders(url: string): HeadersInit {
-  const headers: Record<string, string> = { "User-Agent": "autoskills" };
-  const host = new URL(url).hostname;
-  if (GITHUB_TOKEN && /(^|\.)githubusercontent\.com$/i.test(host)) {
-    headers.Authorization = `Bearer ${GITHUB_TOKEN}`;
-  }
-  return headers;
-}
-
-function isDisallowedSkillFile(rel: string): boolean {
-  return rel.toLowerCase().endsWith(".zip");
-}
-
-// Bounded parallelism for raw file downloads, shared by every concurrent install:
-// some skills ship hundreds of files, so fetching them one by one dominated install time.
-const MAX_PARALLEL_DOWNLOADS = 16;
-let activeDownloads = 0;
-const downloadQueue: (() => void)[] = [];
-
-async function withDownloadSlot<T>(task: () => Promise<T>): Promise<T> {
-  if (activeDownloads < MAX_PARALLEL_DOWNLOADS) activeDownloads++;
-  else await new Promise<void>((resolve) => downloadQueue.push(resolve));
-  try {
-    return await task();
-  } finally {
-    // Hand the slot straight to the next waiter so the limit is never exceeded.
-    const next = downloadQueue.shift();
-    if (next) next();
-    else activeDownloads--;
-  }
-}
-
-async function downloadRegistryFile(
-  skillName: string,
-  entry: RegistryEntry,
-  rel: string,
-  opts: InstallOptions,
-): Promise<{ buf: Buffer; url: string; hash: string }> {
-  const normalizedRel = normalizeRegistryRelPath(rel);
-
-  if (isDisallowedSkillFile(normalizedRel)) {
-    throw new Error(`refusing to download disallowed skill archive: ${normalizedRel}`);
-  }
-
-  const expected = entry.sha256[rel] || entry.sha256[normalizedRel];
-  if (!expected) {
-    throw new Error(`no recorded hash for ${normalizedRel}`);
-  }
-
-  const fetchFile = opts.fetchImpl || fetch;
-  const errors = [];
-  for (const baseUrl of getRegistryRawBaseUrls(opts)) {
-    const url = `${baseUrl}/${encodeRawPath(skillName, normalizedRel)}`;
-    opts.onTrace?.(`GET ${url}`);
-    const res = await fetchFile(url, {
-      headers: githubDownloadHeaders(url),
-    });
-    if (!res.ok) {
-      const resetAt = Number(res.headers.get("x-ratelimit-reset") || 0) * 1000;
-      const resetSuffix = resetAt ? ` (resets ${new Date(resetAt).toISOString()})` : "";
-      if (res.status === 403 && res.headers.get("x-ratelimit-remaining") === "0") {
-        throw new Error(
-          `GitHub rate limit exceeded${resetSuffix}. Set GITHUB_TOKEN or GH_TOKEN to increase the limit.`,
-        );
-      }
-      errors.push(`${res.status} ${res.statusText} from ${baseUrl}`);
-      opts.onTrace?.(`miss ${normalizedRel}: ${res.status} ${res.statusText} from ${baseUrl}`);
-      continue;
-    }
-
-    const buf = Buffer.from(await res.arrayBuffer());
-    const actual = sha256Buffer(buf);
-    if (actual !== expected) {
-      errors.push(`hash mismatch from ${baseUrl}`);
-      opts.onTrace?.(`hash mismatch for ${normalizedRel} from ${baseUrl}`);
-      continue;
-    }
-    opts.onTrace?.(`downloaded ${normalizedRel} from ${url}`);
-    return { buf, url, hash: actual };
-  }
-
-  throw new Error(`download failed for ${normalizedRel}: ${errors.join("; ")}`);
-}
-
-async function downloadRegistryEntry(
-  skillName: string,
-  entry: RegistryEntry,
-  destDir: string,
-  opts: InstallOptions,
-): Promise<void> {
-  const files = await Promise.all(
-    entry.files.map(async (rel) => ({
-      rel: normalizeRegistryRelPath(rel),
-      ...(await withDownloadSlot(() => downloadRegistryFile(skillName, entry, rel, opts))),
-    })),
-  );
-
-  const bundleHash = createHash("sha256")
-    .update(
-      files
-        .map(({ rel, hash }) => `${rel}:${hash}`)
-        .sort()
-        .join("\n"),
-    )
-    .digest("hex");
-  if (bundleHash !== entry.bundleHash) {
-    throw new Error("bundle hash mismatch");
-  }
-
-  rmSync(destDir, { recursive: true, force: true });
-  for (const { rel, buf } of files) {
-    const dest = join(destDir, ...rel.split("/"));
-    mkdirSync(dirname(dest), { recursive: true });
-    writeFileSync(dest, buf);
-  }
-  opts.onTrace?.(`wrote downloaded bundle to ${destDir}`);
-}
-
 export async function resolveBundle(name: string, entry: RegistryEntry, opts: InstallOptions = {}) {
-  for (const root of [getInstallRegistryDir(opts), getCacheRegistryDir(entry)]) {
-    const dir = join(root, name);
-    if (verifyRegistryEntry(name, entry, root).ok) {
-      opts.onTrace?.("verified bundle: " + dir);
-      return dir;
-    }
-  }
-  const dest = join(getCacheRegistryDir(entry), name);
-  await downloadRegistryEntry(name, entry, dest, opts);
-  return dest;
+  const files = manifestFiles(name, entry);
+  verifyBundleHash(files, entry.bundleHash);
+  return resolveFiles(name, entry.bundleHash, files, opts);
 }
 
-export function cachedBundle(name: string, hash: string) {
-  if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error("Invalid locked bundle hash");
-  return join(getAutoskillsCacheDir(), hash, name);
+async function resolveFiles(
+  name: string,
+  hash: string,
+  files: ReadonlyMap<string, string>,
+  opts: InstallOptions,
+) {
+  for (const source of [
+    () => join(getInstallRegistryDir(opts), name),
+    () => cachedBundle(name, hash),
+  ]) {
+    const dir = source();
+    if (!existsSync(dir)) continue;
+    try {
+      const contents = new Map<string, Buffer>();
+      readRegistryFiles(dir, files, (data, file) => contents.set(file, data));
+      opts.onTrace?.("verified bundle: " + dir);
+      return contents;
+    } catch (error) {
+      opts.onTrace?.("Ignoring invalid registry copy: " + (error as Error).message);
+    }
+  }
+  const cached = readCachedPack(name, hash);
+  if (cached) return cached;
+  const { contents, packed } = await downloadFiles(name, hash, files, {
+    mirrors: getRegistryRawBaseUrls(opts),
+    official: !(opts.registryBaseUrl || process.env.AUTOSKILLS_REGISTRY_BASE_URL),
+    fetchImpl: opts.fetchImpl,
+    onTrace: opts.onTrace,
+  });
+  if (packed) savePack(name, hash, files, packed);
+  else cacheBundle(name, hash, (stage) => writeBundle(stage, contents));
+  opts.onTrace?.("cached verified bundle: " + hash);
+  return contents;
 }
 
 function rememberBundle(name: string, hash: string, dir: string) {
-  const dest = cachedBundle(name, hash);
-  if (inspectBundle(dest)?.hash === hash) return;
-  rmSync(dest, { recursive: true, force: true });
-  copyDir(dir, dest);
-  if (inspectBundle(dest)?.hash !== hash) throw new Error("Could not verify backup");
+  if (readCachedPack(name, hash) || inspectBundle(cachedBundle(name, hash))?.hash === hash) return;
+  cacheBundle(name, hash, (stage) => copyDir(dir, stage));
 }
 
 function copyDir(src: string, dest: string): void {
@@ -431,7 +307,7 @@ function copyDir(src: string, dest: string): void {
       copyDir(s, d);
     } else if (e.isFile()) {
       copyFileSync(s, d);
-    }
+    } else throw new Error("Unexpected link or special file in " + src);
   }
 }
 
@@ -472,22 +348,23 @@ export async function installSkill(
   const entry = Object.hasOwn(registry.skills, skillName) ? registry.skills[skillName] : null;
   if (!entry || entry.skillPath !== skillPath)
     return fail("skill '" + skillName + "' not found in registry (unaudited).");
-  if (entry.files.some((f) => isDisallowedSkillFile(f)))
-    return fail(
-      "refusing to download disallowed skill archive: " +
-        entry.files.find((f) => isDisallowedSkillFile(f)),
-    );
-  const canonicalDir = join(projectDir, ".agents", "skills", skillName);
   let securityCheck: InstallSecurityCheck | undefined;
   try {
+    const files = manifestFiles(skillName, entry);
+    verifyBundleHash(files, entry.bundleHash);
+    const canonicalDir = join(projectDir, ".agents", "skills", skillName);
     checkDrawer(projectDir, ".agents");
     const lock = readLock(projectDir);
     const old = lock?.skills[skillName];
     const oldHash = lockedBundleHash(lock, skillName);
-    const current = inspectBundle(canonicalDir);
+    const current = inspectBundle(canonicalDir, lock?.version === 2);
     if (old && (old.sourceType !== "autoskills-registry" || old.source !== entry.source))
       throw new Error("Different source. Existing skill protected.");
-    if (current && current.hash !== (oldHash ?? entry.bundleHash))
+    if (
+      current &&
+      (current.hash !== (oldHash ?? entry.bundleHash) ||
+        (lock?.version === 2 && old?.bundleHash && current.portableHash !== old.computedHash))
+    )
       throw new Error("Local changes protected");
     const target = opts.restore ? old?.previousHash : opts.frozen ? oldHash : entry.bundleHash;
     if (!target) throw new Error("No locked version available");
@@ -495,13 +372,13 @@ export async function installSkill(
       target === entry.bundleHash ? securityCheckForEntry(skillName, entry) : undefined;
     opts.onTrace?.("target bundle: " + target);
     const replace = current?.hash !== target;
-    let source = canonicalDir;
+    let source: string | Map<string, Buffer> = canonicalDir;
     if (replace) {
       source =
         target === entry.bundleHash
-          ? await resolveBundle(skillName, entry, opts)
-          : cachedBundle(skillName, target);
-      if (target !== entry.bundleHash && inspectBundle(source)?.hash !== target)
+          ? await resolveFiles(skillName, target, files, opts)
+          : (readCachedPack(skillName, target) ?? cachedBundle(skillName, target));
+      if (typeof source === "string" && inspectBundle(source)?.hash !== target)
         throw new Error(
           "Locked version unavailable. Use the matching autoskills version or restore its cache.",
         );
@@ -509,9 +386,9 @@ export async function installSkill(
 
     // Re-read after downloads. Concurrent workers can have committed other skills.
     checkDrawer(projectDir, ".agents");
-    const latest = readLock(projectDir) ?? { version: 1, skills: {} };
+    const latest = (replace ? readLock(projectDir) : lock) ?? { version: 1, skills: {} };
     const v2 = latest.version === 2;
-    let verified = inspectBundle(canonicalDir, v2 && !replace);
+    let verified = replace ? inspectBundle(canonicalDir) : current;
     if (
       (old && latest.version !== lock?.version) ||
       JSON.stringify(latest.skills[skillName]) !== JSON.stringify(old) ||
@@ -545,15 +422,8 @@ export async function installSkill(
     try {
       const staged = join(temp, "new");
       if (replace) {
-        if (target === entry.bundleHash) {
-          // Only stage files covered by the manifest, even on a local checkout.
-          for (const rel of entry.files) {
-            const file = normalizeRegistryRelPath(rel);
-            const dest = join(staged, file);
-            mkdirSync(dirname(dest), { recursive: true });
-            copyFileSync(join(source, file), dest);
-          }
-        } else copyDir(source, staged);
+        if (typeof source === "string") copyDir(source, staged);
+        else writeBundle(staged, source);
         verified = inspectBundle(staged, v2);
         if (verified?.hash !== target) throw new Error("Staged bundle hash mismatch");
       }
@@ -575,11 +445,18 @@ export async function installSkill(
           renameSync(path, backup);
           undo.push(() => renameSync(backup, path));
         }
-        undo.push(() => rmSync(path, { recursive: true, force: true }));
         try {
           symlinkSync(relPathFromTo(dirname(path), canonicalDir), path, "dir");
+          undo.push(() => rmSync(path, { force: true }));
         } catch {
-          copyDir(canonicalDir, path);
+          // On platforms without link privileges, publish a private copy.
+          // Never copy through a path created after the preflight check.
+          const copy = join(temp, "copy-" + i);
+          copyDir(canonicalDir, copy);
+          if (lstatSync(path, { throwIfNoEntry: false }))
+            throw new Error("Existing agent skill protected: " + path);
+          renameSync(copy, path);
+          undo.push(() => rmSync(path, { recursive: true, force: true }));
         }
       }
       if (!opts.frozen && (oldHash !== target || (v2 && !old?.bundleHash))) {
@@ -606,7 +483,7 @@ export async function installSkill(
 
   return {
     success: true,
-    output: `installed ${skillName} into ${relPathFromTo(projectDir, canonicalDir)}`,
+    output: `installed ${skillName} into .agents/skills/${skillName}`,
     stderr: "",
     exitCode: 0,
     command,

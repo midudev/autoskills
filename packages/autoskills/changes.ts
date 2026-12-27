@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readRegularFile } from "./files.ts";
 import { join } from "node:path";
 import { loadRegistry, resolveBundle } from "./installer.ts";
 import { checkDrawer, inspectBundle } from "./integrity.ts";
@@ -49,9 +49,11 @@ export async function changes(dir: string, item: Candidate) {
   checkDrawer(dir, ".agents");
   if (inspectBundle(local)?.hash !== item.lockedHash) throw new Error("Local changes protected");
   return item.changedFiles.map(({ file, change }, i) => {
-    const read = (root: string) => readFileSync(join(root, file), "utf8");
-    const before = i < 10 && change !== "added" ? read(local) : "";
-    const after = i < 10 && change !== "deleted" ? read(source) : "";
+    const before =
+      i < 10 && change !== "added"
+        ? readRegularFile(join(local, file), 1_200_000, true).toString("utf8")
+        : "";
+    const after = i < 10 && change !== "deleted" ? source.get(file)!.toString("utf8") : "";
     const diff =
       i < 10 && before.length + after.length < 300000 && !(before + after).includes("\0")
         ? lineChanges(before, after)

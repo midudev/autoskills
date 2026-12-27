@@ -14,6 +14,8 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { cyan, dim, green, log, yellow } from "./colors.ts";
+import { checkCacheDirectory } from "./cache.ts";
+import { responseBytes } from "./downloads.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
 const REGISTRY = "https://registry.npmjs.org";
@@ -58,6 +60,7 @@ function stableParts(version: string) {
 export async function newerRelease(current: string, cacheDir: string, request = fetch) {
   const local = stableParts(current);
   if (!local) return;
+  checkCacheDirectory(cacheDir);
   // Only persist the check time. Never use a cached version to choose what to install.
   const stamp = join(cacheDir, "cli-check-" + current);
   // Date.now() only has millisecond precision, but mtimeMs can include fractions.
@@ -67,8 +70,11 @@ export async function newerRelease(current: string, cacheDir: string, request = 
     signal: AbortSignal.timeout(1500),
     redirect: "error",
   });
-  if (!response.ok) return;
-  const data = await response.json();
+  if (!response.ok) {
+    await response.body?.cancel();
+    return;
+  }
+  const data = JSON.parse((await responseBytes(response, 4 * 1024 * 1024)).toString("utf8"));
   const version: string = data?.["dist-tags"]?.latest;
   const remote = stableParts(version);
   if (!remote) return;
@@ -77,9 +83,9 @@ export async function newerRelease(current: string, cacheDir: string, request = 
     return;
   if (Date.now() - published < DAY) return;
   try {
-    mkdirSync(cacheDir, { recursive: true });
-    if (existsSync(stamp)) unlinkSync(stamp);
-    writeFileSync(stamp, "", { flag: "wx" });
+    if (!checkCacheDirectory(cacheDir)) mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
+    if (lstatSync(stamp, { throwIfNoEntry: false })?.isFile()) unlinkSync(stamp);
+    writeFileSync(stamp, "", { flag: "wx", mode: 0o600 });
   } catch {
     // A read-only cache must not prevent use of the CLI.
   }

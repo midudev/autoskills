@@ -1,4 +1,5 @@
 /*
+  X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()
@@ -8,6 +9,11 @@
 # Fingerprinted build output: the filename changes when the content does.
 /_astro/*
   Cache-Control: public, max-age=31536000, immutable
+
+/bundles/v1/*
+  Cache-Control: public, max-age=31536000, immutable
+  Content-Type: application/octet-stream
+  Content-Disposition: attachment
 
 /fonts/*
   Cache-Control: public, max-age=31536000, immutable

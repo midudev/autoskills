@@ -35,7 +35,8 @@ describe("CLI executable", { concurrency: true }, () => {
   it("clears the autoskills cache with --clear-cache", async (t) => {
     const cwd = createTmpDir(t);
     const cacheDir = join(cwd, "cache");
-    writeFile(cwd, "cache/bundle/SKILL.md", "# cached");
+    writeFile(cwd, "cache/" + "a".repeat(64) + "/bundle/SKILL.md", "# cached");
+    writeFile(cwd, "cache/cli-check-1.0.0");
 
     const output = await runBin(["--clear-cache"], cwd);
 

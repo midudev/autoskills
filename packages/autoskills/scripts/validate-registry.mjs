@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
-import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { verifyRegistryEntry } from "../installer.ts";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -12,10 +12,6 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const PKG_ROOT = resolve(__dirname, "..");
 const REGISTRY_DIR = join(PKG_ROOT, "skills-registry");
 const MANIFEST_PATH = join(REGISTRY_DIR, "index.json");
-
-function sha256Hex(buf) {
-  return createHash("sha256").update(buf).digest("hex");
-}
 
 function collectDeclaredSkills() {
   const declared = new Map();
@@ -44,38 +40,6 @@ function collectDeclaredSkills() {
 
 function formatSources(sources) {
   return [...sources].sort().join(", ");
-}
-
-function validateEntryFiles(skillName, entry, errors) {
-  if (!Array.isArray(entry.files) || entry.files.length === 0) {
-    errors.push(`${skillName}: manifest entry has no files`);
-    return;
-  }
-
-  const shaMap = entry.sha256 || {};
-  const parts = [];
-  for (const file of entry.files) {
-    const filePath = join(REGISTRY_DIR, skillName, file);
-    if (!existsSync(filePath)) {
-      errors.push(`${skillName}: missing file ${file}`);
-      continue;
-    }
-    if (!statSync(filePath).isFile()) {
-      errors.push(`${skillName}: ${file} is not a file`);
-      continue;
-    }
-
-    const actualSha = sha256Hex(readFileSync(filePath));
-    if (shaMap[file] !== actualSha) {
-      errors.push(`${skillName}: hash mismatch for ${file}`);
-    }
-    parts.push(`${file}:${actualSha}`);
-  }
-
-  const actualBundleHash = sha256Hex(parts.sort().join("\n"));
-  if (entry.bundleHash !== actualBundleHash) {
-    errors.push(`${skillName}: bundleHash mismatch`);
-  }
 }
 
 function main() {
@@ -113,7 +77,8 @@ function main() {
     ) {
       errors.push(skillName + ": missing or inconsistent review status");
     }
-    validateEntryFiles(skillName, entry, errors);
+    const result = verifyRegistryEntry(skillName, entry, REGISTRY_DIR);
+    if (!result.ok) errors.push(skillName + ": " + result.reason);
   }
 
   for (const skillName of Object.keys(registrySkills).sort()) {

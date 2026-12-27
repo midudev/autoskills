@@ -1,6 +1,14 @@
-import { describe, it } from "node:test";
-import { ok, equal, deepEqual } from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import { ok, equal, deepEqual, throws, rejects, match } from "node:assert/strict";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 
@@ -13,7 +21,13 @@ import {
   _setRegistryDir,
 } from "../installer.ts";
 import type { RegistryEntry } from "../installer.ts";
-import { useTmpDir, writeJson } from "./helpers.ts";
+import { useTmpDir, writeFile, writeJson } from "./helpers.ts";
+import { MIN_PACK_FILES, packBundle, unpackBundle } from "../bundles.ts";
+import { manifestFiles, registryPath } from "../registry-files.ts";
+import { clearAutoskillsCache, readCachedPack } from "../cache.ts";
+import { inspectBundle } from "../integrity.ts";
+import { responseBytes } from "../downloads.ts";
+import { gzipSync } from "node:zlib";
 
 const PACKAGE_VERSION = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf-8"),
@@ -156,6 +170,194 @@ describe("verifyRegistryEntry", () => {
     const verdict = verifyRegistryEntry("my-skill", entry, regDir);
     ok(!verdict.ok);
     ok(verdict.reason?.includes("missing"));
+  });
+});
+
+describe("verified bundles", () => {
+  const tmp = useTmpDir();
+  const env = process.env;
+  const cache = () => join(tmp.path, "cache");
+  beforeEach(() => {
+    process.env = { ...env, AUTOSKILLS_CACHE_DIR: cache(), GITHUB_TOKEN: "fixture-token" };
+    delete process.env.AUTOSKILLS_REGISTRY_BASE_URL;
+  });
+  afterEach(() => {
+    process.env = env;
+    _setRegistryDir(null);
+  });
+
+  function fixture() {
+    const registry = join(tmp.path, "registry");
+    const projectDir = join(tmp.path, "project");
+    const registryDir = join(tmp.path, "manifest-only");
+    const files: Record<string, string> = { "SKILL.md": "# Hello\r\n" };
+    for (let i = 0; i < MIN_PACK_FILES; i++) files["notes/" + i + ".md"] = "page " + i;
+    buildRegistry(registry, [{ name: "test", source: "owner/repo", files }]);
+    _setRegistryDir(registry);
+    const entry: RegistryEntry = JSON.parse(readFileSync(join(registry, "index.json"), "utf8"))
+      .skills.test;
+    const packed = packBundle(registry, "test", entry);
+    return { entry, registry, projectDir, registryDir, packed };
+  }
+
+  it("uses one credential-free request and rechecks cached bytes offline across CLI versions", async () => {
+    const { entry, registry, packed, projectDir, registryDir } = fixture();
+    const requests: string[] = [];
+    const opts = {
+      projectDir,
+      registryDir,
+      fetchImpl: (async (url, init) => {
+        requests.push(String(url));
+        equal(init?.redirect, "error");
+        equal(new Headers(init?.headers).get("authorization"), null);
+        ok(init?.signal);
+        return new Response(packed);
+      }) as typeof fetch,
+    };
+    writeJson(projectDir, "skills-lock.json", { version: 2, skills: {} });
+    const installed = await installSkill(entry.skillPath, [], opts);
+    ok(installed.success, installed.output);
+    deepEqual(requests, ["https://autoskills.sh/bundles/v1/" + entry.bundleHash + ".bin"]);
+    const dir = join(projectDir, ".agents/skills/test");
+    equal(inspectBundle(dir)?.hash, entry.bundleHash);
+    const lock = join(projectDir, "skills-lock.json");
+    const original = readFileSync(lock, "utf8");
+    rmSync(dir, { recursive: true });
+    buildRegistry(registry, [
+      { name: "test", source: "owner/repo", files: { "SKILL.md": "updated" } },
+    ]);
+    _setRegistryDir(registry);
+    const frozen = await installSkill(entry.skillPath, [], { ...opts, frozen: true });
+    ok(frozen.success, frozen.output);
+    equal(readFileSync(lock, "utf8"), original);
+    ok((await installSkill(entry.skillPath, [], { projectDir })).success);
+    ok((await installSkill(entry.skillPath, [], { ...opts, restore: true })).success);
+    equal(inspectBundle(dir)?.hash, entry.bundleHash);
+    equal(requests.length, 1);
+    writeFile(cache(), entry.bundleHash + "/.pack-v1-test", "corrupt");
+    equal(readCachedPack("test", entry.bundleHash), null);
+  });
+
+  it("rejects malformed, oversized and modified records, including trailing bytes", async () => {
+    const { entry } = fixture();
+    const files = manifestFiles("test", entry);
+    for (const raw of [Buffer.alloc(1), Buffer.from([255, 255, 255, 255]), Buffer.alloc(4)]) {
+      throws(() => unpackBundle(gzipSync(raw), files));
+    }
+    throws(() => unpackBundle(gzipSync("extra"), new Map()), /Unexpected data/);
+    await rejects(responseBytes(new Response("1234"), 3), /too large/);
+    await rejects(
+      responseBytes(new Response("", { headers: { "Content-Length": "10" } }), 3),
+      /too large/,
+    );
+    equal((await responseBytes(new Response("123"), 3)).toString(), "123");
+  });
+
+  it("falls back to verified raw files when the compressed response is invalid", async () => {
+    const { entry, registry, projectDir, registryDir } = fixture();
+    const requests: string[] = [];
+    const install = await installSkill(entry.skillPath, [], {
+      projectDir,
+      registryDir,
+      fetchImpl: (async (url, init) => {
+        requests.push(String(url));
+        if (requests.length === 1) return new Response(gzipSync(Buffer.alloc(4)));
+        equal(new Headers(init?.headers).get("authorization"), "Bearer fixture-token");
+        return fetchFromRegistry(registry)(url);
+      }) as typeof fetch,
+    });
+    ok(install.success, install.output);
+    equal(requests.length, entry.files.length + 1);
+    equal(inspectBundle(join(projectDir, ".agents/skills/test"))?.hash, entry.bundleHash);
+  });
+
+  it("keeps mirror requests unauthenticated and publishes no partial downloads", async () => {
+    const { entry, registry, projectDir, registryDir } = fixture();
+    const seen: string[] = [];
+    const result = await installSkill(entry.skillPath, [], {
+      registryDir,
+      projectDir,
+      registryBaseUrl: "https://mirror.githubusercontent.com/skills-registry",
+      fetchImpl: (async (url, init) => {
+        equal(init?.redirect, "error");
+        equal(new Headers(init?.headers).get("authorization"), null);
+        seen.push(String(url));
+        return String(url).endsWith("0.md")
+          ? new Response("wrong")
+          : fetchFromRegistry(registry)(url);
+      }) as typeof fetch,
+    });
+    ok(!result.success);
+    match(result.output, /hash mismatch/);
+    ok(seen.length && seen.every((url) => url.startsWith("https://mirror.githubusercontent.com/")));
+    ok(!existsSync(join(cache(), entry.bundleHash, "test")));
+    ok(!existsSync(join(projectDir, "skills-lock.json")));
+  });
+
+  it("refuses ambiguous paths, conflicting names and invalid pins before any download", async () => {
+    const { entry, projectDir, registry, registryDir } = fixture();
+    for (const file of [
+      "../note",
+      "a\\..\\b",
+      "C:\\file",
+      "file:stream",
+      "/root",
+      "//remote",
+      ".git/config",
+      "a//b",
+      "notes/CON.txt",
+      "a.",
+      "a\0b",
+    ]) {
+      throws(() => registryPath(file), /Invalid registry path/);
+    }
+    for (const files of [
+      ["a", "A"],
+      ["file", "file/test"],
+      ["a\\b", "a/b"],
+    ]) {
+      throws(() =>
+        manifestFiles("test", {
+          ...entry,
+          files,
+          sha256: Object.fromEntries(files.map((file) => [file, sha256("data")])),
+        }),
+      );
+    }
+    let fetched = false;
+    for (const bundleHash of ["../other", "0".repeat(64)]) {
+      writeJson(registry, "index.json", { skills: { test: { ...entry, bundleHash } } });
+      _setRegistryDir(registry);
+      const result = await installSkill(entry.skillPath, [], {
+        projectDir,
+        registryDir,
+        fetchImpl: (async () => {
+          fetched = true;
+          return new Response();
+        }) as typeof fetch,
+      });
+      ok(!result.success);
+    }
+    equal(fetched, false);
+    ok(!existsSync(projectDir));
+    ok(!existsSync(cache()));
+  });
+
+  it("rejects symlinks in registry entries and cache directories and preserves unrelated data", async () => {
+    const { entry, projectDir, registry, registryDir } = fixture();
+    const outside = join(tmp.path, "other");
+    writeFile(outside, "notes.txt", "keep");
+    rmSync(join(registry, "test/notes"), { recursive: true });
+    symlinkSync(outside, join(registry, "test/notes"), "junction");
+    ok(!verifyRegistryEntry("test", entry, registry).ok);
+    mkdirSync(cache());
+    symlinkSync(outside, join(cache(), entry.bundleHash), "junction");
+    const result = await installSkill(entry.skillPath, [], { projectDir, registryDir });
+    match(result.output, /Unsafe cache/);
+    throws(() => clearAutoskillsCache(), /unrelated/);
+    process.env.AUTOSKILLS_CACHE_DIR = outside;
+    throws(() => clearAutoskillsCache(), /unrelated/);
+    equal(readFileSync(join(outside, "notes.txt"), "utf8"), "keep");
   });
 });
 
