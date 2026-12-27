@@ -16,7 +16,7 @@ import { homedir } from "node:os";
 import { readLock, inspectBundle, checkDrawer, lockedBundleHash, digest } from "./integrity.ts";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 
-import { isInside, realChild, readRegularFile } from "./files.ts";
+import { isInside, pointsToSkill, realChild, readRegularFile } from "./files.ts";
 import { AGENT_FOLDER_MAP } from "./skills-map.ts";
 import { claudePlugins, hiddenSyncedSkills } from "./claude-settings.ts";
 
@@ -487,14 +487,12 @@ function loadManagedNames(projectDir: string, loaded?: ReturnType<typeof readLoc
   return new Set();
 }
 
-function knownDrawers(): string[] {
-  return [...new Set([".agents", ...Object.keys(agents)])];
-}
+const knownDrawers = Object.keys(agents);
 
 function scanRoot(root: string, scope: SkillScope, scan: Scan, projectDir: string): void {
   const scannedSkillsDirs = new Set<string>();
 
-  for (const drawer of knownDrawers()) {
+  for (const drawer of knownDrawers) {
     const skillsDir = join(root, drawer, "skills");
     scannedSkillsDirs.add(resolve(skillsDir));
     scanSkillsDir(skillsDir, scope, drawer, scan);
@@ -687,6 +685,18 @@ function originOf(
   };
 }
 
+// Group real files and links before adding display-only metadata. Mutations
+// use exactly the same primary placement as the library, without loading
+// other scopes' lockfiles, plugin manifests or Claude settings.
+function groupPlacements(skills: InstalledSkill[]) {
+  const groups = Map.groupBy(skills, (skill) =>
+    JSON.stringify([skill.scope, pluginName(skill.drawer) && skill.drawer, basename(skill.path)]),
+  );
+  for (const placements of groups.values())
+    placements.sort((a, b) => placementRank(a) - placementRank(b));
+  return groups.values();
+}
+
 interface LibraryMetadata {
   projectLock?: Metadata | null;
   plugins?: NonNullable<ReturnType<typeof claudePlugins>>;
@@ -701,27 +711,17 @@ export function buildLibrary(
   const home = resolveHomeDir(opts.homeDir);
   const project = resolve(opts.projectDir);
   const locks: Partial<Record<SkillScope, Metadata | null>> = { project: projectLock };
-  const groups = new Map<string, InstalledSkill[]>();
-  for (const skill of skills) {
-    if (skill.drawer === ".agents" && locks[skill.scope] === undefined) {
-      locks[skill.scope] = readJsonFile(
-        skill.scope === "project"
-          ? join(project, "skills-lock.json")
-          : join(home, ".agents", ".skill-lock.json"),
-      );
-    }
-    const plugin = pluginName(skill.drawer);
-    const key = JSON.stringify([skill.scope, plugin && skill.drawer, basename(skill.path)]);
-    const group = groups.get(key);
-    if (group) group.push(skill);
-    else groups.set(key, [skill]);
-  }
   const manifests = new Map<string, Metadata | null>();
   let isHidden: ReturnType<typeof hiddenSyncedSkills> | undefined;
-  return [...groups.values()]
-    .map((group) => {
-      const placements = group.toSorted((a, b) => placementRank(a) - placementRank(b));
+  return [...groupPlacements(skills)]
+    .map((placements) => {
       const [source] = placements;
+      if (source.drawer === ".agents" && locks[source.scope] === undefined)
+        locks[source.scope] = readJsonFile(
+          source.scope === "project"
+            ? join(project, "skills-lock.json")
+            : join(home, ".agents", ".skill-lock.json"),
+        );
       const plugin = pluginName(source.drawer);
       if (plugin) plugins ??= claudePlugins(home, project) ?? [];
       const owner = plugin && plugins?.find((p) => isInside(p.path, source.path));
@@ -758,7 +758,7 @@ export function agentTargets(skills: InstalledSkill[], opts: InventoryOptions): 
   );
   const drawers = new Set([
     ".agents",
-    ...knownDrawers().filter((d) => !PROJECT_ONLY.has(d) && existsSync(join(home, d))),
+    ...knownDrawers.filter((d) => !PROJECT_ONLY.has(d) && existsSync(join(home, d))),
     ...[...seen].map((key) => key.slice(key.indexOf(":") + 1)),
   ]);
   return [...drawers]
@@ -778,14 +778,19 @@ export function agentTargets(skills: InstalledSkill[], opts: InventoryOptions): 
     );
 }
 
-function findLibrarySkill(
-  id: string,
-  skills: InstalledSkill[],
-  opts: InventoryOptions,
-): LibrarySkill {
-  const skill = buildLibrary(skills, opts).find((s) => s.id === id);
-  if (!skill) throw new Error("Skill not found. Reload and try again");
-  return skill;
+const placementOptions = { includeFiles: false, lock: null };
+
+// Most desk actions address one opaque ID. Resolve it first, then read only
+// the same-name placements needed to verify that it is still the primary one.
+// Bulk actions retain the single full scan.
+function selectedPlacements(opts: InventoryOptions, ids: string[]) {
+  if (ids.length !== 1) return scanInstalledSkills(opts, placementOptions).skills;
+  const [skill] = scanPaths(opts, { ...placementOptions, ids: new Set(ids) }).skills;
+  if (!skill) return [];
+  return scanInstalledSkills(opts, {
+    ...placementOptions,
+    names: new Set([basename(skill.path)]),
+  }).skills;
 }
 
 /** Give one agent access to a skill with a link, or take that link away. Never touches files. */
@@ -795,14 +800,20 @@ export function setSkillAgent(
   enabled: boolean,
   opts: InventoryOptions,
 ): void {
-  const { skills } = scanInstalledSkills(opts, { includeFiles: false });
-  const skill = findLibrarySkill(id, skills, opts);
-  if (skill.plugin) throw new Error(`Managed by ${skill.plugin}`);
-  const target = agentTargets(skills, opts).find((a) => a.drawer === drawer);
-  if (!target?.scopes.includes(skill.scope)) throw new Error("Unknown agent: " + drawer);
+  const skills = selectedPlacements(opts, [id]);
+  const skill = groupPlacements(skills).find(([first]) => first.id === id)?.[0];
+  if (!skill) throw new Error("Skill not found. Reload and try again");
+  const plugin = pluginName(skill.drawer);
+  if (plugin) throw new Error("Managed by " + plugin);
+  const findTarget = (items: InstalledSkill[]) =>
+    agentTargets(items, opts).find((a) => a.drawer === drawer && a.scopes.includes(skill.scope));
+  // An agent may only be known from other skills in this project.
+  const target =
+    findTarget(skills) ?? findTarget(scanInstalledSkills(opts, placementOptions).skills);
+  if (!target) throw new Error("Unknown agent: " + drawer);
 
   const root = skill.scope === "project" ? resolve(opts.projectDir) : resolveHomeDir(opts.homeDir);
-  const path = join(root, drawer, "skills", skill.folder);
+  const path = join(root, drawer, "skills", basename(skill.path));
   checkDrawer(root, drawer);
   const stat = lstatSync(path, { throwIfNoEntry: false });
 
@@ -810,15 +821,17 @@ export function setSkillAgent(
     if (!stat) return;
     if (!stat.isSymbolicLink())
       throw new Error(`${target.label} has its own files, not a link. Uninstall that copy instead`);
+    if (path !== skill.path && !pointsToSkill(path, skill.path))
+      throw new Error("Existing agent skill protected: " + path);
     unlinkSync(path);
     return;
   }
   if (skill.broken) throw new Error("The original files are missing");
   if (stat) {
     if (!stat.isSymbolicLink() || existsSync(path)) return;
-    unlinkSync(path);
+    unlinkBrokenLink(path);
   }
-  const source = skill.placements[0].path;
+  const source = skill.path;
   mkdirSync(dirname(path), { recursive: true });
   const isFile = statSync(source).isFile();
   // Directory junctions work on Windows without extra permissions, but need absolute targets.
@@ -833,14 +846,15 @@ export function setSkillAgent(
 
 /** Remove skills completely: the original first, then whatever links or copies remain. */
 export function uninstallSkills(ids: string[], opts: InventoryOptions): RemoveResult {
-  const { skills } = scanInstalledSkills(opts, { includeFiles: false });
-  const byId = new Map(skills.map((skill) => [skill.id, skill]));
-  const library = new Map(buildLibrary(skills, opts).map((skill) => [skill.id, skill]));
+  if (!ids.length) return { removed: [], errors: [] };
+  const skills = selectedPlacements(opts, ids);
+  const library = new Map([...groupPlacements(skills)].map((group) => [group[0].id, group]));
   return removeSelection(new Set(ids), opts, "uninstall", (id) => {
-    const skill = library.get(id);
-    if (!skill) throw new Error("Skill not found. Reload and try again");
-    if (skill.plugin) throw new Error("Managed by " + skill.plugin);
-    return skill.placements.map((placement) => byId.get(placement.id)!);
+    const group = library.get(id);
+    if (!group) throw new Error("Skill not found. Reload and try again");
+    const plugin = pluginName(group[0].drawer);
+    if (plugin) throw new Error("Managed by " + plugin);
+    return group;
   });
 }
 
@@ -892,20 +906,17 @@ export function isSafeSkillPath(skillPath: string, opts: InventoryOptions): bool
 
 function removeProjectAgentLinks(
   projectDir: string,
+  drawers: string[],
   name: string,
   canonical: string,
   hash?: string,
 ) {
-  for (const drawer of knownDrawers().filter((d) => d !== ".agents")) {
+  for (const drawer of drawers) {
     const path = join(projectDir, drawer, "skills", name);
     try {
-      checkDrawer(projectDir, drawer);
+      if (!checkDrawer(projectDir, drawer)) continue;
       const stat = lstatSync(path, { throwIfNoEntry: false });
-      if (
-        stat?.isSymbolicLink() &&
-        resolve(dirname(path), readlinkSync(path)) === resolve(canonical)
-      )
-        rmSync(path, { force: true });
+      if (stat?.isSymbolicLink() && pointsToSkill(path, canonical)) rmSync(path, { force: true });
       else if (hash && stat?.isDirectory() && inspectBundle(path)?.hash === hash)
         rmSync(path, { force: true, recursive: true });
     } catch {
@@ -936,7 +947,7 @@ function unlinkBrokenLink(path: string) {
 function checkPlacement(skill: InstalledSkill, opts: InventoryOptions) {
   const plugin = pluginName(skill.drawer);
   const root = skill.scope === "project" ? resolve(opts.projectDir) : resolveHomeDir(opts.homeDir);
-  if (!isInside(realpathSync(root), realpathSync(dirname(skill.path))))
+  if (!isInside(realpathSync.native(root), realpathSync.native(dirname(skill.path))))
     throw new Error("Outside project or home");
   if (plugin) throw new Error("Managed by " + plugin);
   if (!isSafeSkillPath(skill.path, opts))
@@ -979,6 +990,7 @@ function removeSelection(
 ): RemoveResult {
   const root = resolve(opts.projectDir);
   const batch = new ProjectEdits(root);
+  let agentDrawers: string[] | undefined;
   const pending = new Map<string, { name: string; finish: () => void }>();
   const errors = new Map<string, string>();
   for (const id of ids) {
@@ -987,7 +999,7 @@ function removeSelection(
       const first = placements[0];
       if (mode === "broken-links") {
         const base = first.scope === "project" ? root : resolveHomeDir(opts.homeDir);
-        if (!isInside(realpathSync(base), realpathSync(dirname(first.path))))
+        if (!isInside(realpathSync.native(base), realpathSync.native(dirname(first.path))))
           throw new Error("Outside project or home");
         unlinkBrokenLink(first.path);
         continue;
@@ -1004,7 +1016,13 @@ function removeSelection(
       if (reviewedPins && (!managed || !hash || reviewedPins.get(name) !== hash))
         throw new Error("Locked version changed since review. Review the plan again.");
       const finish = () => {
-        if (shared) removeProjectAgentLinks(root, name, shared.path, hash);
+        if (shared) {
+          // Discover installed agents once. Revalidate each directory before deletion.
+          agentDrawers ??= knownDrawers.filter(
+            (d) => d !== ".agents" && existsSync(join(root, d, "skills")),
+          );
+          removeProjectAgentLinks(root, agentDrawers, name, shared.path, hash);
+        }
         for (const copy of copies) {
           if (lstatSync(copy.path, { throwIfNoEntry: false })) removeCopy(copy, opts, hash);
         }
@@ -1030,8 +1048,12 @@ function removeSelection(
         // Independent copies may have been edited on hosts without symlink privileges.
         if (managed)
           for (const copy of copies) {
-            if (copy.kind === "symlink") continue;
             checkPlacement(copy, opts);
+            if (copy.kind === "symlink") {
+              if (!pointsToSkill(copy.path, original.path))
+                throw new Error("Existing agent skill protected: " + copy.path);
+              continue;
+            }
             if (!hash || copy.kind !== "folder" || inspectBundle(copy.path)?.hash !== hash)
               throw new Error("Local changes protected: " + copy.path);
           }

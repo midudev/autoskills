@@ -474,6 +474,19 @@ describe("library", () => {
     ok(existsSync(join(dir, "SKILL.md")));
   });
 
+  it("can link a skill to an agent known only from a different project skill", () => {
+    const { projectDir, opts, library } = setup();
+    const skill = writeSkill(projectDir, ".agents/skills", "seo");
+    const other = writeSkill(projectDir, ".custom/skills", "other");
+    const id = skillIdForPath(skill);
+    setSkillAgent(id, ".custom", true, opts);
+    equal(library().find((s) => s.id === id)?.placements.length, 2);
+    setSkillAgent(id, ".custom", false, opts);
+    ok(existsSync(other));
+    ok(!existsSync(join(projectDir, ".custom/skills/seo")));
+    deepStrictEqual(uninstallSkills([], opts), { removed: [], errors: [] });
+  });
+
   it("never replaces or deletes real files when changing agents", () => {
     const { projectDir, homeDir, opts, library } = setup();
     writeSkill(projectDir, ".agents/skills", "seo");
@@ -489,6 +502,38 @@ describe("library", () => {
     symlinkSync(homeDir, join(projectDir, ".junie"));
     mkdirSync(join(homeDir, ".junie"));
     throws(() => setSkillAgent(id, ".junie", true, opts), /Unsafe/);
+  });
+
+  it("protects a different same-name agent link when disabling or removing a skill", () => {
+    const { projectDir, opts, library } = setup();
+    const original = writeSkill(projectDir, ".agents/skills", "seo");
+    const other = writeSkill(projectDir, "other", "seo", "Keep this");
+    const pin = { sourceType: "autoskills-registry", computedHash: inspectBundle(original)!.hash };
+    writeJson(projectDir, "skills-lock.json", { version: 1, skills: { seo: pin } });
+    const link = join(projectDir, ".claude/skills/seo");
+    mkdirSync(join(projectDir, ".claude/skills"), { recursive: true });
+    symlinkSync(other, link, "junction");
+    const [{ id }] = library();
+    throws(() => setSkillAgent(id, ".claude", false, opts), /protected/);
+    match(uninstallSkills([id], opts).errors[0].error, /protected/);
+    ok(existsSync(original));
+    deepStrictEqual(removeInstalledSkills([id], opts), { removed: [id], errors: [] });
+    ok(!existsSync(original));
+    equal(realpathSync.native(link), realpathSync.native(other));
+  });
+
+  it("can turn off a link to the real source of a linked skill", () => {
+    const { projectDir, opts, library } = setup();
+    const source = writeSkill(projectDir, "other", "seo");
+    mkdirSync(join(projectDir, ".agents/skills"), { recursive: true });
+    const original = join(projectDir, ".agents/skills/seo");
+    symlinkSync(source, original, "junction");
+    const [{ id }] = library();
+    setSkillAgent(id, ".claude", true, opts);
+    setSkillAgent(id, ".claude", false, opts);
+    ok(!existsSync(join(projectDir, ".claude/skills/seo")));
+    ok(existsSync(original));
+    ok(existsSync(source));
   });
 
   it("offers known agents only in the scopes where they read skills", () => {

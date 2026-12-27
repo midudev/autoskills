@@ -4,14 +4,13 @@ import {
   mkdirSync,
   lstatSync,
   renameSync,
-  readlinkSync,
-  realpathSync,
   readdirSync,
   rmSync,
   symlinkSync,
 } from "node:fs";
 
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative } from "node:path";
+import { pointsToSkill } from "./files.ts";
 
 import { VERSION } from "./package-info.ts";
 import {
@@ -81,20 +80,6 @@ interface InstallOptions {
 function relPathFromTo(from: string, to: string): string {
   const rel = relative(from, to);
   return rel.split("\\").join("/");
-}
-
-function pointsToSkill(path: string, canonicalDir: string) {
-  const link = readlinkSync(path);
-  const from = dirname(path);
-  const target = resolve(canonicalDir);
-  if (link === target || link === relative(from, target)) return true;
-  // Resolving a non-normal path in memory can hide an intermediate symlink.
-  if (resolve(from, link) !== target) return false;
-  try {
-    return realpathSync.native(path) === realpathSync.native(target);
-  } catch {
-    return false;
-  }
 }
 
 function getRegistryRawBaseUrls(opts: InstallOptions): string[] {
