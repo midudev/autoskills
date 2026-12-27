@@ -1,10 +1,9 @@
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { readRegularFile } from "./files.ts";
-import { digest, MAX_BUNDLE_BYTES, MAX_BUNDLE_FILES, MAX_FILE_BYTES } from "./integrity.ts";
+import { digest, HASH, MAX_BUNDLE_BYTES, MAX_BUNDLE_FILES, MAX_FILE_BYTES } from "./integrity.ts";
 import type { RegistryEntry } from "./registry.ts";
 
-export const HASH = /^[a-f0-9]{64}$/;
 const device = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i;
 const sourcePath = /^[\w-][\w.-]*\/[\w-][\w.-]*$/;
 

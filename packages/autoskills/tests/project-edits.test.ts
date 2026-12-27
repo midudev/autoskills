@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import { deepStrictEqual, match, ok, strictEqual, throws } from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { readLock, updateLock } from "../integrity.ts";
 import { backUp, ProjectEdits } from "../project-edits.ts";
@@ -61,6 +61,25 @@ describe("project edits", () => {
     );
     deepStrictEqual(readLock(tmp.path), added);
     ok(!existsSync(join(tmp.path, "skills-lock.json.autoskills.tmp")));
+  });
+
+  it("does not publish or clean a temporary file swapped by another writer", () => {
+    const temp = join(tmp.path, "skills-lock.json.autoskills.tmp");
+    const lock = { version: 1, skills: {} };
+    writeJson(tmp.path, "skills-lock.json", lock);
+    throws(
+      () =>
+        updateLock(tmp.path, (current) => {
+          current.skills.first = pin;
+          renameSync(temp, temp + ".old");
+          writeFile(tmp.path, "skills-lock.json.autoskills.tmp", "other writer");
+        }),
+      /changed during update/,
+    );
+    deepStrictEqual(readLock(tmp.path), lock);
+    strictEqual(readFileSync(temp, "utf8"), "other writer");
+    throws(() => updateLock(tmp.path, () => {}), /already in progress or interrupted/);
+    strictEqual(readFileSync(temp, "utf8"), "other writer");
   });
 
   it("discards a failed edit without losing other successful changes", () => {

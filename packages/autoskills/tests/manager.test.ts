@@ -308,15 +308,29 @@ describe("manager lifecycle", () => {
     deepStrictEqual(JSON.parse(readFileSync(lock(), "utf8")), { version: 2, skills: {} });
   });
   it("rejects unknown versions and malformed v2 entries without changing the lock", async () => {
+    const managed = {
+      sourceType: "autoskills-registry",
+      source: "astrolicious/agent-skills",
+      computedHash: "1".repeat(64),
+      bundleHash: "2".repeat(64),
+    };
     for (const invalid of [
       { version: 3, skills: {} },
       { version: "2", skills: {} },
       { version: 2, skills: { astro: [] } },
       { version: 2, skills: { "../astro": {} } },
+      ...[
+        { computedHash: ["1".repeat(64)] },
+        { bundleHash: "" },
+        { bundleHash: {} },
+        { previousHash: "unusable" },
+        { source: 123 },
+      ].map((fields) => ({ version: 2, skills: { astro: { ...managed, ...fields } } })),
     ]) {
       writeJson(tmp.path, "skills-lock.json", invalid);
       match((await run(["add", "astro", "-y"], 1)).error, /Invalid skills-lock/);
       strictEqual(readFileSync(lock(), "utf8"), JSON.stringify(invalid));
+      ok(!existsSync(dir()));
     }
   });
   it("preserves unrelated lock entries and ignores external skills for updates", async () => {
