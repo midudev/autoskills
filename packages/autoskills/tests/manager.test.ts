@@ -7,7 +7,7 @@ import { addWorkspace, useTmpDir, writeFile, writeJson, writePackageJson } from 
 import { SKILLS_MAP, COMBO_SKILLS_MAP, detectTechnologies, detectCombos } from "../lib.ts";
 import { projectReport } from "../manager.ts";
 import { recommend } from "../recommendations.ts";
-import { inspectBundle } from "../integrity.ts";
+import { digest, inspectBundle } from "../integrity.ts";
 import { lineChanges } from "../changes.ts";
 import { installSkill, loadRegistry, securityCheckForSkillPath } from "../installer.ts";
 
@@ -247,6 +247,83 @@ describe("manager lifecycle", () => {
       "external",
     );
     ok(report.ok);
+    match((await run(["install", "--frozen-lockfile"], 1)).error, /external/);
+    match((await run(["add", "astro", "-y"], 1)).error, /protected/);
+  });
+  it("hashes v2 paths in byte order and preserves binary CRLF", () => {
+    writeFile(dir(), "b.bin", "\0\r\n");
+    writeFile(dir(), "Z.md", "é\r\n");
+    const expected = digest("Z.md\x003\x00é\nb.bin\x003\x00\0\r\n");
+    strictEqual(inspectBundle(dir(), true)?.portableHash, expected);
+  });
+  it("uses the exact v2 bundle pin for frozen installs and protects local edits", async () => {
+    writeJson(tmp.path, "skills-lock.json", { version: 2, skills: {} });
+    await run(["add", "astro", "-y", "-a", "universal"]);
+    const before = readFileSync(lock(), "utf8");
+    const { astro } = JSON.parse(before).skills;
+    strictEqual(astro.bundleHash, loadRegistry()!.skills.astro.bundleHash);
+    strictEqual(astro.commit, loadRegistry()!.skills.astro.commitSha);
+    const frozen = ["install", "--frozen-lockfile"];
+    rmSync(dir(), { recursive: true });
+    strictEqual((await run(frozen)).installed, 1);
+    strictEqual(readFileSync(lock(), "utf8"), before);
+    strictEqual((await run(["check"])).counts.current, 1);
+
+    // The portable hash ignores metadata, but the registry covers the entire tree.
+    writeFile(dir(), "metadata.json", "local edits");
+    strictEqual((await run(["check"], 1)).skills[0].status, "modified");
+    match((await run(["remove", "astro", "-y"], 1)).error, /protected/);
+    match((await run(["update", "astro", "-y"], 1)).error, /protected/);
+    strictEqual(readFileSync(join(dir(), "metadata.json"), "utf8"), "local edits");
+  });
+  it("rejects a mismatched portable hash before replacing a frozen skill", async () => {
+    writeJson(tmp.path, "skills-lock.json", { version: 2, skills: {} });
+    await run(["add", "astro", "-y", "-a", "universal"]);
+    const bad = JSON.parse(readFileSync(lock(), "utf8"));
+    bad.skills.astro.computedHash = "0".repeat(64);
+    writeJson(tmp.path, "skills-lock.json", bad);
+    strictEqual((await run(["check"], 1)).skills[0].status, "modified");
+    rmSync(dir(), { recursive: true });
+    strictEqual((await run(["install", "--frozen-lockfile"], 1)).failed, 1);
+    ok(!existsSync(dir()));
+    strictEqual(readFileSync(lock(), "utf8"), JSON.stringify(bad));
+  });
+  it("updates, restores and removes a v2 skill without losing the previous pin", async () => {
+    writeFile(dir(), "SKILL.md", "# hi\n");
+    const previous = inspectBundle(dir())!.hash;
+    const portable = "93c36952d8843b33e68ae970ebabcc03e1687c9bb0dd1ecaf357060318952f55";
+    writeJson(tmp.path, "skills-lock.json", {
+      version: 2,
+      skills: {
+        astro: {
+          source: loadRegistry()!.skills.astro.source,
+          sourceType: "autoskills-registry",
+          computedHash: portable,
+          bundleHash: previous,
+        },
+      },
+    });
+    strictEqual((await run(["update", "astro", "-y"])).installed, 1);
+    strictEqual(JSON.parse(readFileSync(lock(), "utf8")).skills.astro.previousHash, previous);
+    strictEqual((await run(["restore", "astro", "-y", "--allow-pending"])).installed, 1);
+    const restored = JSON.parse(readFileSync(lock(), "utf8")).skills.astro;
+    strictEqual(restored.computedHash, portable);
+    strictEqual(restored.bundleHash, previous);
+    strictEqual(restored.commit, undefined);
+    strictEqual((await run(["remove", "astro", "-y"])).removed.length, 1);
+    deepStrictEqual(JSON.parse(readFileSync(lock(), "utf8")), { version: 2, skills: {} });
+  });
+  it("rejects unknown versions and malformed v2 entries without changing the lock", async () => {
+    for (const invalid of [
+      { version: 3, skills: {} },
+      { version: "2", skills: {} },
+      { version: 2, skills: { astro: [] } },
+      { version: 2, skills: { "../astro": {} } },
+    ]) {
+      writeJson(tmp.path, "skills-lock.json", invalid);
+      match((await run(["add", "astro", "-y"], 1)).error, /Invalid skills-lock/);
+      strictEqual(readFileSync(lock(), "utf8"), JSON.stringify(invalid));
+    }
   });
   it("preserves unrelated lock entries and ignores external skills for updates", async () => {
     writeJson(tmp.path, "skills-lock.json", {

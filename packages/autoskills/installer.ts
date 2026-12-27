@@ -17,7 +17,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 
-import { checkDrawer, inspectBundle, readLock, saveLock } from "./integrity.ts";
+import { checkDrawer, inspectBundle, lockedBundleHash, readLock, saveLock } from "./integrity.ts";
 import { parseSkillPath } from "./lib.ts";
 import type { SkillEntry } from "./lib.ts";
 import { AGENT_FOLDER_MAP } from "./skills-map.ts";
@@ -483,16 +483,13 @@ export async function installSkill(
     checkDrawer(projectDir, ".agents");
     const lock = readLock(projectDir);
     const old = lock?.skills[skillName];
+    const oldHash = lockedBundleHash(lock, skillName);
     const current = inspectBundle(canonicalDir);
     if (old && (old.sourceType !== "autoskills-registry" || old.source !== entry.source))
       throw new Error("Different source. Existing skill protected.");
-    if (current && current.hash !== (old?.computedHash ?? entry.bundleHash))
+    if (current && current.hash !== (oldHash ?? entry.bundleHash))
       throw new Error("Local changes protected");
-    const target = opts.restore
-      ? old?.previousHash
-      : opts.frozen
-        ? old?.computedHash
-        : entry.bundleHash;
+    const target = opts.restore ? old?.previousHash : opts.frozen ? oldHash : entry.bundleHash;
     if (!target) throw new Error("No locked version available");
     securityCheck =
       target === entry.bundleHash ? securityCheckForEntry(skillName, entry) : undefined;
@@ -513,9 +510,12 @@ export async function installSkill(
     // Re-read after downloads. Concurrent workers can have committed other skills.
     checkDrawer(projectDir, ".agents");
     const latest = readLock(projectDir) ?? { version: 1, skills: {} };
+    const v2 = latest.version === 2;
+    let verified = inspectBundle(canonicalDir, v2 && !replace);
     if (
+      (old && latest.version !== lock?.version) ||
       JSON.stringify(latest.skills[skillName]) !== JSON.stringify(old) ||
-      inspectBundle(canonicalDir)?.hash !== current?.hash
+      verified?.hash !== current?.hash
     )
       throw new Error("Skill changed during installation");
     const links: string[] = [];
@@ -531,7 +531,7 @@ export async function installSkill(
         resolve(dirname(path), readlinkSync(path)) === resolve(canonicalDir)
       )
         continue;
-      if (stat && (!old || !stat.isDirectory() || inspectBundle(path)?.hash !== old.computedHash)) {
+      if (stat && (!old || !stat.isDirectory() || inspectBundle(path)?.hash !== oldHash)) {
         if (requested) throw new Error("Existing agent skill protected: " + path);
         continue;
       }
@@ -543,8 +543,8 @@ export async function installSkill(
     const temp = mkdtempSync(join(dirname(canonicalDir), ".autoskills-"));
     const undo: (() => void)[] = [];
     try {
+      const staged = join(temp, "new");
       if (replace) {
-        const staged = join(temp, "new");
         if (target === entry.bundleHash) {
           // Only stage files covered by the manifest, even on a local checkout.
           for (const rel of entry.files) {
@@ -554,7 +554,13 @@ export async function installSkill(
             copyFileSync(join(source, file), dest);
           }
         } else copyDir(source, staged);
-        if (inspectBundle(staged)?.hash !== target) throw new Error("Staged bundle hash mismatch");
+        verified = inspectBundle(staged, v2);
+        if (verified?.hash !== target) throw new Error("Staged bundle hash mismatch");
+      }
+      const portable = verified?.portableHash;
+      if (v2 && opts.frozen && old?.bundleHash && portable !== old.computedHash)
+        throw new Error("Locked v2 content hash mismatch");
+      if (replace) {
         if (current) {
           renameSync(canonicalDir, join(temp, "old"));
           undo.push(() => renameSync(join(temp, "old"), canonicalDir));
@@ -576,12 +582,15 @@ export async function installSkill(
           copyDir(canonicalDir, path);
         }
       }
-      if (!opts.frozen && old?.computedHash !== target) {
+      if (!opts.frozen && (oldHash !== target || (v2 && !old?.bundleHash))) {
+        const previousHash = replace ? current?.hash : old?.previousHash;
         latest.skills[skillName] = {
           source: entry.source,
           sourceType: "autoskills-registry",
-          computedHash: target,
-          ...(current && replace ? { previousHash: current.hash } : {}),
+          computedHash: portable ?? target,
+          ...(v2 ? { bundleHash: target } : {}),
+          ...(v2 && target === entry.bundleHash ? { commit: entry.commitSha } : {}),
+          ...(previousHash ? { previousHash } : {}),
         };
         saveLock(projectDir, latest);
       }

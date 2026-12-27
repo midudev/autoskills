@@ -85,6 +85,8 @@ npx autoskills install --frozen-lockfile
 npx autoskills check --json
 ```
 
+AutoSkills reads lockfile versions 1 and 2, preserves the existing version and creates new locks as v1. In v2, managed skills store the [portable content hash](https://github.com/vercel-labs/skills#lock-file-content-hash) in `computedHash` and the exact registry digest in `bundleHash`. This lets AutoSkills detect local edits even to files excluded from the portable hash. Entries from other sources remain external.
+
 - A frozen install never rewrites the lock. The pinned bundle must be available from the matching registry, an existing verified installation or a verified local cache entry. Unknown, third-party and unavailable pins fail the install.
 - `check` exits with code 1 for missing recommendations, available updates, invalid managed bundles or broken links. The JSON report includes `ok`, `missing`, `issues` and `counts`. Use `check --minimal` to require only essential recommendations.
 - Without an interactive terminal, changes are previewed unless you request `--yes` or a frozen install. Cache clearing is an explicit action. Use `--json` for machine-readable output. Installation failures return a nonzero exit code.

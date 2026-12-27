@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
-import { readLock, saveLock, inspectBundle, checkDrawer } from "./integrity.ts";
+import { readLock, saveLock, inspectBundle, checkDrawer, lockedBundleHash } from "./integrity.ts";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { AGENT_FOLDER_MAP } from "./skills-map.ts";
@@ -942,21 +942,13 @@ export function removeInstalledSkills(
       const canonical = skill.scope === "project" && skill.drawer === ".agents";
       const lock = canonical ? readLock(opts.projectDir) : null;
       const record = lock?.skills[name];
-      if (
-        canonical &&
-        record?.sourceType === "autoskills-registry" &&
-        record.computedHash &&
-        inspectBundle(skill.path)?.hash !== record.computedHash
-      )
+      const managed = record?.sourceType === "autoskills-registry";
+      const hash = managed ? lockedBundleHash(lock, name) : undefined;
+      if (managed && (hash || lock?.version === 2) && inspectBundle(skill.path)?.hash !== hash)
         throw new Error("Local changes protected");
       rmSync(skill.path, { recursive: true, force: true });
       if (canonical) {
-        removeProjectAgentLinks(
-          opts.projectDir,
-          name,
-          skill.path,
-          record?.sourceType === "autoskills-registry" ? record.computedHash : undefined,
-        );
+        removeProjectAgentLinks(opts.projectDir, name, skill.path, hash);
         if (lock && record) {
           delete lock.skills[name];
           saveLock(opts.projectDir, lock);

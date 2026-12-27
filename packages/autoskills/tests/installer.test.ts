@@ -13,7 +13,7 @@ import {
   _setRegistryDir,
 } from "../installer.ts";
 import type { RegistryEntry } from "../installer.ts";
-import { useTmpDir } from "./helpers.ts";
+import { useTmpDir, writeJson } from "./helpers.ts";
 
 const PACKAGE_VERSION = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf-8"),
@@ -703,18 +703,25 @@ describe("installSkill", () => {
     equal(lock.skills.zebra.source, "x/y");
   });
 
-  it("preserves version 2 when adding a managed skill", async () => {
+  it("writes the skills CLI v2 hash and preserves external metadata", async () => {
     const regDir = join(tmp.path, "registry-v2");
     const projectDir = join(tmp.path, "project-v2");
-    mkdirSync(projectDir, { recursive: true });
-    writeFileSync(
-      join(projectDir, "skills-lock.json"),
-      JSON.stringify({
-        version: 2,
-        skills: { zebra: { source: "x/y", sourceType: "github", computedHash: "" } },
-      }),
-    );
-    buildRegistry(regDir, [{ name: "alpha", source: "owner/repo", files: { "SKILL.md": "# a" } }]);
+    const zebra = {
+      source: "x/y",
+      sourceType: "github",
+      computedHash: "",
+      commit: "deadbeef",
+      skillPath: "skills/zebra/SKILL.md",
+      installMode: "copy",
+    };
+    writeJson(projectDir, "skills-lock.json", { version: 2, skills: { zebra } });
+    const files = {
+      "docs/b.md": "b\n",
+      "SKILL.md": "a\r\n",
+      "metadata.json": "{}",
+      "docs/__pycache__/cache": "ignored",
+    };
+    buildRegistry(regDir, [{ name: "alpha", source: "owner/repo", files }]);
     _setRegistryDir(regDir);
 
     const result = await installSkill("owner/repo/alpha", [], {
@@ -728,6 +735,13 @@ describe("installSkill", () => {
     const lock = JSON.parse(readFileSync(join(projectDir, "skills-lock.json"), "utf-8"));
     equal(lock.version, 2);
     equal(lock.skills.alpha.sourceType, "autoskills-registry");
-    equal(lock.skills.zebra.computedHash, "");
+    deepEqual(lock.skills.zebra, zebra);
+    // Two-file test vector from vercel-labs/skills, README "Lock File Content Hash".
+    equal(
+      lock.skills.alpha.computedHash,
+      "b22c4d22aa319d2924312fa18fcbfedc88fa89c74dbd8f298c683e1caf7b7f24",
+    );
+    const registry = JSON.parse(readFileSync(join(regDir, "index.json"), "utf8"));
+    equal(lock.skills.alpha.bundleHash, registry.skills.alpha.bundleHash);
   });
 });

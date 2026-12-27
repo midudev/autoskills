@@ -1,6 +1,6 @@
 import { basename, join } from "node:path";
 import { readFileSync } from "node:fs";
-import { inspectBundle, readLock, checkDrawer } from "./integrity.ts";
+import { inspectBundle, lockedBundleHash, readLock, checkDrawer } from "./integrity.ts";
 import { loadRegistry, securityCheckForSkillPath } from "./installer.ts";
 import { scanInstalledSkills, type InstalledSkill } from "./inventory.ts";
 import { recommend, type Intent } from "./recommendations.ts";
@@ -55,12 +55,14 @@ export function projectReport(
     const suggestion = items.get(name);
     const record = lock?.skills[name];
     const managed = record?.sourceType === "autoskills-registry";
+    const lockedHash = lockedBundleHash(lock, name);
+    const verifyPortable = managed && lock?.version === 2 && !!record.bundleHash;
     const path = join(projectDir, ".agents", "skills", name);
     const copies = local.filter((s) => basename(s.path) === name);
     let bundle: ReturnType<typeof inspectBundle> = null;
     let problem = "";
     try {
-      bundle = inspectBundle(path);
+      bundle = inspectBundle(path, verifyPortable);
     } catch (err) {
       problem = (err as Error).message;
     }
@@ -75,9 +77,10 @@ export function projectReport(
               : "available"
             : !bundle
               ? "missing"
-              : bundle.hash !== record.computedHash
+              : bundle.hash !== lockedHash ||
+                  (verifyPortable && bundle.portableHash !== record.computedHash)
                 ? "modified"
-                : record.computedHash !== entry.bundleHash
+                : lockedHash !== entry.bundleHash
                   ? "update"
                   : "current";
     const changedFiles =
@@ -107,7 +110,7 @@ export function projectReport(
       managed,
       problem: managed ? problem : "",
       installed: !!bundle,
-      lockedHash: record?.computedHash,
+      lockedHash,
       registryHash: entry.bundleHash,
       localHash: bundle?.hash,
       allowedTools,

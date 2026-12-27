@@ -6,6 +6,8 @@ export interface LockedSkill {
   source: string;
   sourceType: string;
   computedHash: string;
+  bundleHash?: string;
+  commit?: string;
   previousHash?: string;
 }
 export interface Lock {
@@ -19,7 +21,6 @@ export function readLock(dir: string): Lock | null {
   if (!stat) return null;
   if (!stat.isFile()) throw new Error("Expected a regular skills-lock.json");
   const lock = JSON.parse(readFileSync(path, "utf8"));
-  // v2 is the format written by the open skills CLI; the lock shape is otherwise the same.
   if (
     (lock?.version !== 1 && lock?.version !== 2) ||
     !lock.skills ||
@@ -31,12 +32,23 @@ export function readLock(dir: string): Lock | null {
         name === "." ||
         name === ".." ||
         !value ||
-        typeof value !== "object",
+        typeof value !== "object" ||
+        Array.isArray(value),
     )
   ) {
     throw new Error("Invalid skills-lock.json");
   }
   return lock;
+}
+
+// In v1 AutoSkills stored its exact registry pin in computedHash. In v2 that
+// field belongs to the skills CLI, whose portable hash normalizes text files.
+export function lockedBundleHash(lock: Lock | null, name: string) {
+  const record = lock?.skills[name];
+  if (lock?.version === 2 && record?.sourceType === "autoskills-registry") {
+    return record.bundleHash ?? record.computedHash;
+  }
+  return record?.computedHash;
 }
 
 export function saveLock(dir: string, lock: Lock) {
@@ -66,23 +78,48 @@ export function digest(data: Buffer | string) {
   return createHash("sha256").update(data).digest("hex");
 }
 
+// https://github.com/vercel-labs/skills#lock-file-content-hash
+function portableBytes(content: Buffer) {
+  if (content.includes(0) || !content.includes("\r\n")) return content;
+  return Buffer.from(content.toString("latin1").replaceAll("\r\n", "\n"), "latin1");
+}
+
+const excludedFromPortableHash =
+  /(^|\/)(metadata\.json(\/|$)|\.git\/|__pycache__\/|__pypackages__\/)/;
+
 // Hash the entire tree. Extra files and links must never be overwritten by an update.
-export function inspectBundle(dir: string) {
+export function inspectBundle(dir: string, includePortableHash = false) {
   const files: Record<string, string> = Object.create(null);
+  const paths: { file: string; path: Buffer }[] = [];
+  const portable = includePortableHash ? createHash("sha256") : undefined;
   function visit(base: string) {
     for (const entry of readdirSync(join(dir, base), { withFileTypes: true })) {
       const file = base ? base + "/" + entry.name : entry.name;
       if (entry.isDirectory()) visit(file);
-      else if (entry.isFile()) files[file] = digest(readFileSync(join(dir, file)));
-      else throw new Error("Unexpected link or special file in " + dir);
+      else if (entry.isFile()) {
+        if (portable && !excludedFromPortableHash.test(file))
+          paths.push({ file, path: Buffer.from(file.replaceAll("\\", "/")) });
+        else files[file] = digest(readFileSync(join(dir, file)));
+      } else throw new Error("Unexpected link or special file in " + dir);
     }
   }
   const stat = lstatSync(dir, { throwIfNoEntry: false });
   if (!stat) return null;
   if (!stat.isDirectory()) throw new Error("Expected a skill directory: " + dir);
   visit("");
+  // Sort paths before reading so both digests need only one file in memory at a time.
+  if (portable) {
+    paths.sort((a, b) => Buffer.compare(a.path, b.path));
+    for (const { file, path } of paths) {
+      const content = readFileSync(join(dir, file));
+      files[file] = digest(content);
+      const bytes = portableBytes(content);
+      portable.update(path).update("\0").update(String(bytes.length)).update("\0").update(bytes);
+    }
+  }
   return {
     files,
+    portableHash: portable?.digest("hex"),
     hash: digest(
       Object.entries(files)
         .map(([file, sha]) => file + ":" + sha)
