@@ -8,6 +8,8 @@ import {
   buildLibrary,
   isSafeSkillPath,
   parseFrontmatter,
+  readSkillDetail,
+  readSkillFile,
   removeInstalledSkills,
   scanInstalledSkills,
   setSkillAgent,
@@ -64,6 +66,54 @@ describe("parseFrontmatter", () => {
 
 describe("scanInstalledSkills", () => {
   const tmp = useTmpDir();
+
+  it("refreshes linked skills and preserves the exact file list in a targeted lookup", () => {
+    const opts = { projectDir: tmp.path, homeDir: tmp.path };
+    const skill = writeSkill(tmp.path, ".agents/skills", "original");
+    const link = join(tmp.path, ".claude/skills/alias");
+    mkdirSync(join(tmp.path, ".claude/skills"), { recursive: true });
+    symlinkSync(skill, link, "junction");
+    const id = skillIdForPath(link);
+    const before = readSkillDetail(id, opts);
+    ok(before);
+    equal(before.name, "original");
+    equal(before.contentId, readSkillDetail(skillIdForPath(skill), opts)?.contentId);
+    equal(readSkillFile(id, "references\\notes.md", opts)?.content, "notes");
+    writeFile(skill, "SKILL.md", "# Edited");
+    writeFile(skill, "references/new.md", "new");
+    const after = readSkillDetail(id, opts);
+    equal(after?.body, "# Edited");
+    equal(after?.name, "alias");
+    ok(after?.files.includes("references/new.md"));
+    equal(scanInstalledSkills(opts, { includeFiles: false }).skills[0].files.length, 0);
+    ok(scanInstalledSkills(opts).skills[0].files.includes("references/new.md"));
+  });
+
+  it("keeps file previews inside the selected skill and out of hidden directories", () => {
+    const opts = { projectDir: tmp.path, homeDir: tmp.path };
+    const skill = writeSkill(tmp.path, ".agents/skills", "preview");
+    const id = skillIdForPath(skill);
+    writeFile(tmp.path, "outside.md", "unrelated");
+    writeFile(skill, ".notes/private.md", "private");
+    symlinkSync(join(tmp.path, "outside.md"), join(skill, "unrelated.md"));
+    symlinkSync(join(skill, ".notes/private.md"), join(skill, "private.md"));
+    for (const path of [
+      "../outside.md",
+      "unrelated.md",
+      ".notes/private.md",
+      "private.md",
+      "/SKILL.md",
+      "C:\\file",
+      "references//notes.md",
+    ]) {
+      equal(readSkillFile(id, path, opts), null);
+    }
+    const other = join(tmp.path, ".agents/skills/other");
+    mkdirSync(other);
+    symlinkSync(join(tmp.path, "outside.md"), join(other, "SKILL.md"));
+    equal(readSkillDetail(skillIdForPath(other), opts), null);
+    equal(readSkillFile(skillIdForPath(other), "SKILL.md", opts), null);
+  });
 
   it("counts linked files once and keeps same-name global and project removals separate", () => {
     const projectDir = join(tmp.path, "project");
@@ -189,6 +239,23 @@ describe("isSafeSkillPath", () => {
 
 describe("removeInstalledSkills", () => {
   const tmp = useTmpDir();
+
+  it("deduplicates work and protects plugin files and redirected drawers", () => {
+    const opts = { projectDir: tmp.path, homeDir: tmp.path };
+    const local = writeSkill(tmp.path, ".agents/skills", "local");
+    const plugin = writeSkill(tmp.path, ".cursor/plugins/example/skills", "plugin");
+    const copy = writeSkill(tmp.path, "other/skills", "copy");
+    symlinkSync(join(tmp.path, "other"), join(tmp.path, ".claude"), "junction");
+    const id = skillIdForPath(local);
+    const result = removeInstalledSkills(
+      [id, id, skillIdForPath(plugin), skillIdForPath(join(tmp.path, ".claude/skills/copy"))],
+      opts,
+    );
+    deepStrictEqual(result.removed, [id]);
+    equal(result.errors.length, 2);
+    ok(existsSync(plugin));
+    ok(existsSync(copy));
+  });
 
   it("deletes a project skill, its agent link, and the lock entry", () => {
     const project = join(tmp.path, "project");

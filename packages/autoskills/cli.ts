@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { createInterface } from "node:readline/promises";
 import { detectAgents, workspaceDirs, AGENT_FOLDER_MAP } from "./lib.ts";
-import { projectReport, type Candidate, type Report } from "./manager.ts";
+import { contextReport, projectReport, type Candidate, type Report } from "./manager.ts";
 import { intents, type Intent } from "./recommendations.ts";
 import {
   agentLabel,
@@ -15,7 +15,7 @@ import {
   type LibrarySkill,
 } from "./inventory.ts";
 import { changes } from "./changes.ts";
-import { readLock } from "./integrity.ts";
+import { checkDrawer, readLock } from "./integrity.ts";
 
 import { bold, dim, green, yellow, cyan, red, pink } from "./colors.ts";
 import { printBanner, multiSelect, actionMenu, formatTime } from "./ui.ts";
@@ -482,15 +482,27 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
   }
   if (command === "ui") return ui();
   if (command === "list") {
-    const library = buildLibrary(scanInstalledSkills({ projectDir }).skills, { projectDir });
+    const library = buildLibrary(
+      scanInstalledSkills({ projectDir }, { includeFiles: false }).skills,
+      { projectDir },
+    );
     return json ? log(JSON.stringify(library)) : listInstalled(log, library);
   }
+  if (command === "context") {
+    checkDrawer(projectDir, ".agents");
+    const lock = readLock(projectDir);
+    const { skills } = scanInstalledSkills(
+      { projectDir, homeDir: projectDir },
+      { includeFiles: false, lock },
+    );
+    const context = contextReport(skills);
+    return json ? log(JSON.stringify(context)) : contextView(log, { context });
+  }
   const report = projectReport(projectDir, intent);
-  const { catalog, skills, context } = report;
+  const { catalog, skills } = report;
   const recommendations = report.recommended.filter((s) => !flags.has("--minimal") || s.essential);
   report.counts.available = recommendations.filter((s) => s.status === "available").length;
   if (!json && !command) await printBanner(VERSION, log, tty);
-  if (command === "context") return json ? log(JSON.stringify(context)) : contextView(log, report);
   if (["doctor", "check", "audit"].includes(command)) {
     const missing = recommendations
       .filter((s) => s.tier === "recommended" && s.status === "available")

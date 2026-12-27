@@ -1,13 +1,29 @@
 import { describe, it } from "node:test";
 import { ok, strictEqual } from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { useTmpDir } from "./helpers.ts";
+import { useTmpDir, writeFile } from "./helpers.ts";
 import { cleanupClaudeMd } from "../claude.ts";
 
 describe("cleanupClaudeMd", () => {
   const tmp = useTmpDir();
+
+  it("leaves linked files and incomplete sections untouched", () => {
+    const body = "Keep\n<!-- autoskills:start -->\nGenerated\n<!-- autoskills:end -->";
+    writeFile(tmp.path, "original.md", body);
+    for (const [dir, link] of [
+      ["linked", symlinkSync],
+      ["shared", linkSync],
+    ] as const) {
+      writeFile(tmp.path, dir + "/.keep");
+      link(join(tmp.path, "original.md"), join(tmp.path, dir, "CLAUDE.md"));
+      strictEqual(cleanupClaudeMd(join(tmp.path, dir)).cleaned, false);
+      strictEqual(readFileSync(join(tmp.path, "original.md"), "utf8"), body);
+    }
+    writeFile(tmp.path, "CLAUDE.md", "<!-- autoskills:end -->\nkeep\n<!-- autoskills:start -->");
+    strictEqual(cleanupClaudeMd(tmp.path).cleaned, false);
+  });
 
   it("returns cleaned=false when CLAUDE.md does not exist", () => {
     const result = cleanupClaudeMd(tmp.path);

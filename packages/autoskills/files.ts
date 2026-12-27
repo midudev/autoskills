@@ -1,4 +1,12 @@
-import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readSync,
+  realpathSync,
+} from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
 
 /** Strict descendant. Check canonical paths as well when following user links. */
@@ -19,16 +27,18 @@ export function realChild(parent: string, child: string): string | null {
 
 // Inspect the opened descriptor and never read past the size we checked. In
 // particular, opening a FIFO in a checkout must not block a scan indefinitely.
-export function readRegularFile(path: string, maxBytes: number): Buffer {
+export function readRegularFile(path: string, maxBytes: number, truncate = false): Buffer {
+  if (!constants.O_NOFOLLOW && !lstatSync(path).isFile())
+    throw new Error("Expected a regular file: " + path);
   const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > maxBytes)
+    if (!stat.isFile() || (!truncate && stat.size > maxBytes))
       throw new Error("Invalid file or file too large: " + path);
-    const data = Buffer.allocUnsafe(stat.size);
+    const data = Buffer.allocUnsafe(Math.min(stat.size, maxBytes));
     let offset = 0;
-    while (offset < stat.size) {
-      const read = readSync(fd, data, offset, stat.size - offset, null);
+    while (offset < data.length) {
+      const read = readSync(fd, data, offset, data.length - offset, null);
       if (!read) throw new Error("File changed while reading: " + path);
       offset += read;
     }

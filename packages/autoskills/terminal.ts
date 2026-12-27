@@ -215,7 +215,7 @@ export function list(
   log();
 }
 
-export function contextView(log: Log, { context: c }: Report) {
+export function contextView(log: Log, { context: c }: Pick<Report, "context">) {
   section(log, bold("Estimated project tokens"), c.entries.length);
   const number = (n: number) => n.toLocaleString("en-US");
   paragraph(

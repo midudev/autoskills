@@ -207,11 +207,11 @@ export function createDeskRequestListener(opts: DeskOptions) {
             json(res, 404, { error: "file not found" });
             return;
           }
-          const files = readSkillDetail(id, inventoryOpts(opts))?.files ?? [];
           json(res, 200, {
-            ...file,
+            path: file.path,
+            content: file.content,
             html: /\.(?:md|markdown)$/i.test(file.path)
-              ? renderMarkdown(parseFrontmatter(file.content).body, file.path, files)
+              ? renderMarkdown(parseFrontmatter(file.content).body, file.path, file.files)
               : null,
           });
           return;

@@ -1,7 +1,7 @@
 import {
   existsSync,
   lstatSync,
-  readFileSync,
+  type Dirent,
   readdirSync,
   readlinkSync,
   rmSync,
@@ -14,8 +14,9 @@ import {
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { readLock, saveLock, inspectBundle, checkDrawer, lockedBundleHash } from "./integrity.ts";
-import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 
+import { isInside, realChild, readRegularFile } from "./files.ts";
 import { AGENT_FOLDER_MAP } from "./skills-map.ts";
 import { claudePlugins, hiddenSyncedSkills } from "./claude-settings.ts";
 
@@ -154,9 +155,7 @@ const MAX_BODY_CHARS = 400_000;
 const MAX_SKILL_FILES = 80;
 const MAX_PLUGIN_DEPTH = 6;
 
-function drawerAgents(): Record<string, string> {
-  return { ...DRAWER_AGENTS, ...AGENT_FOLDER_MAP };
-}
+const agents: Record<string, string> = { ...DRAWER_AGENTS, ...AGENT_FOLDER_MAP };
 
 export function skillIdForPath(skillPath: string): string {
   return createHash("sha256").update(resolve(skillPath)).digest("hex").slice(0, 20);
@@ -227,13 +226,7 @@ function safeReaddir(dir: string): import("node:fs").Dirent[] {
   }
 }
 
-function isInside(parent: string, child: string): boolean {
-  const rel = relative(resolve(parent), resolve(child));
-  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
-}
-
 function agentForDrawer(drawer: string): string {
-  const agents = drawerAgents();
   if (agents[drawer]) return agents[drawer];
   const top = drawer.split("/")[0];
   if (agents[top]) return agents[top];
@@ -242,7 +235,6 @@ function agentForDrawer(drawer: string): string {
 }
 
 function drawerLabel(drawer: string): string {
-  const agents = drawerAgents();
   const mapped = agents[drawer];
   if (mapped === "universal") return "Universal";
   if (mapped) return mapped;
@@ -253,15 +245,6 @@ function drawerLabel(drawer: string): string {
     return name ? `${tool} · ${name}` : `${tool} plugin`;
   }
   return drawer.replace(/^\./, "") || drawer;
-}
-
-function readSkillMarkdown(skillPath: string, kind: SkillKind): string {
-  const filePath = kind === "file" ? skillPath : join(skillPath, "SKILL.md");
-  try {
-    return readFileSync(filePath, "utf-8");
-  } catch {
-    return "";
-  }
 }
 
 function listSkillFiles(skillPath: string, kind: SkillKind): string[] {
@@ -288,21 +271,17 @@ function listSkillFiles(skillPath: string, kind: SkillKind): string[] {
   return files.sort();
 }
 
-function classifyEntry(abs: string): {
+function classifyEntry(
+  abs: string,
+  entry: Dirent,
+): {
   kind: SkillKind;
   linkTarget: string | null;
   broken: boolean;
   isDir: boolean;
   isFile: boolean;
 } | null {
-  let lst;
-  try {
-    lst = lstatSync(abs);
-  } catch {
-    return null;
-  }
-
-  if (lst.isSymbolicLink()) {
+  if (entry.isSymbolicLink()) {
     let target: string | null = null;
     let broken = false;
     let isDir = false;
@@ -322,100 +301,131 @@ function classifyEntry(abs: string): {
     return { kind: "symlink", linkTarget: target, broken, isDir, isFile };
   }
 
-  if (lst.isDirectory()) {
+  if (entry.isDirectory()) {
     return { kind: "folder", linkTarget: null, broken: false, isDir: true, isFile: false };
   }
 
-  if (lst.isFile()) {
+  if (entry.isFile()) {
     return { kind: "file", linkTarget: null, broken: false, isDir: false, isFile: true };
   }
 
   return null;
 }
 
-function looksLikeSkillDir(abs: string): boolean {
-  return existsSync(join(abs, "SKILL.md"));
+interface ScanOptions {
+  includeFiles?: boolean;
+  ids?: ReadonlySet<string>;
+  lock?: ReturnType<typeof readLock>;
 }
 
-function skillNameFrom(abs: string, frontmatter: Record<string, string>, fallback: string): string {
-  return (frontmatter.name || fallback || abs.split(/[\\/]/).pop() || "skill").trim();
+interface Scan {
+  projectDir: string;
+  managed: Set<string>;
+  skills: InstalledSkill[];
+  remaining?: Set<string>;
+  includeFiles: boolean;
+  contents: Map<
+    string,
+    Pick<InstalledSkill, "description" | "frontmatter" | "contentId" | "tokens" | "files">
+  >;
+  body?: string;
+}
+
+function readContents(path: string, kind: SkillKind, scan: Scan) {
+  const cached = scan.contents.get(path);
+  if (cached) return cached;
+  const file = kind === "file" ? path : join(path, "SKILL.md");
+  // A directory may itself be a linked skill. Its entry point must still
+  // belong to that skill, not point to an unrelated file on the machine.
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) return null;
+  const target = stat.isSymbolicLink() ? realChild(path, file) : stat.isFile() ? file : null;
+  if (!target) return null;
+  const text = readRegularFile(target, 4 * 1024 * 1024, true).toString("utf8");
+  const { frontmatter, body } = parseFrontmatter(text.slice(0, MAX_BODY_CHARS));
+  const description = (frontmatter.description || "").trim();
+  const result = {
+    contentId: skillIdForPath(target),
+    frontmatter,
+    description,
+    tokens: {
+      description: Math.ceil(description.length / 4),
+      instructions: Math.ceil(text.length / 4),
+    },
+    files: scan.includeFiles ? listSkillFiles(path, kind) : [],
+  };
+  scan.contents.set(path, result);
+  if (scan.remaining?.size === 1) scan.body = body;
+  return result;
 }
 
 function buildSkill(
   abs: string,
+  id: string,
+  entry: Dirent,
   scope: SkillScope,
   drawer: string,
-  managedNames: Set<string>,
+  scan: Scan,
 ): InstalledSkill | null {
-  const info = classifyEntry(abs);
-  if (!info) return null;
+  const info = classifyEntry(abs, entry);
+  if (!info || (info.isFile && extname(abs).toLowerCase() !== ".md")) return null;
+  if (!info.isFile && !info.isDir && !info.broken) return null;
 
-  if (info.kind === "file" || (info.kind === "symlink" && info.isFile)) {
-    if (extname(abs).toLowerCase() !== ".md") return null;
-  } else if (info.kind === "folder" || info.isDir) {
-    if (!looksLikeSkillDir(abs)) return null;
-  } else if (info.broken) {
-    // keep broken links that live in a skills drawer
+  let contents;
+  if (info.broken) {
+    contents = {
+      contentId: id,
+      frontmatter: {} as Record<string, string>,
+      description: "",
+      tokens: { description: 0, instructions: 0 },
+      files: [],
+    };
   } else {
-    return null;
+    try {
+      const path = realpathSync.native(abs);
+      if (info.isFile && extname(path).toLowerCase() !== ".md") return null;
+      if (
+        info.isFile &&
+        info.kind === "symlink" &&
+        scope === "project" &&
+        !realChild(scan.projectDir, abs)
+      )
+        return null;
+      contents = readContents(path, info.isFile ? "file" : "folder", scan);
+    } catch {
+      return null;
+    }
   }
-
-  const kind: SkillKind = info.kind;
-  const content = info.broken
-    ? ""
-    : readSkillMarkdown(abs, kind === "symlink" ? (info.isFile ? "file" : "folder") : kind);
-  const { frontmatter } = parseFrontmatter(content.slice(0, MAX_BODY_CHARS));
-  const description = (frontmatter.description || "").trim();
-  const fallback = abs.split(/[\\/]/).pop() || "skill";
-  const name = skillNameFrom(abs, frontmatter, fallback.replace(/\.md$/i, ""));
-  const readKind: SkillKind = kind === "symlink" ? (info.isFile ? "file" : "folder") : kind;
-  let contentId = skillIdForPath(abs);
-  try {
-    contentId = skillIdForPath(realpathSync(readKind === "file" ? abs : join(abs, "SKILL.md")));
-  } catch {
-    // Broken links still need an entry so the user can remove them.
-  }
-
-  return {
-    id: skillIdForPath(abs),
-    name,
-    description,
-    contentId,
-    tokens: {
-      description: Math.ceil(description.length / 4),
-      instructions: Math.ceil(content.length / 4),
-    },
+  if (!contents) return null;
+  const skill = {
+    ...contents,
+    id,
+    name: (contents.frontmatter.name || entry.name.replace(/\.md$/i, "")).trim(),
     scope,
     drawer,
     agent: agentForDrawer(drawer),
     path: abs,
-    kind,
+    kind: info.kind,
     linkTarget: info.linkTarget,
     broken: info.broken,
-    managed: scope === "project" && managedNames.has(fallback),
-    files: info.broken ? [] : listSkillFiles(abs, readKind),
-    frontmatter,
+    managed: scope === "project" && scan.managed.has(entry.name),
   };
+  return skill;
 }
 
-function scanSkillsDir(
-  skillsDir: string,
-  scope: SkillScope,
-  drawer: string,
-  managedNames: Set<string>,
-  into: InstalledSkill[],
-  seen: Set<string>,
-): void {
-  if (!existsSync(skillsDir)) return;
-
+function scanSkillsDir(skillsDir: string, scope: SkillScope, drawer: string, scan: Scan): void {
+  if (scan.remaining?.size === 0 || !existsSync(skillsDir)) return;
+  if (scope === "project" && !realChild(scan.projectDir, skillsDir)) return;
   for (const entry of safeReaddir(skillsDir)) {
     if (entry.name.startsWith(".") || SKIP_DIRS.has(entry.name)) continue;
-    const abs = resolve(skillsDir, entry.name);
-    if (seen.has(abs)) continue;
-    const skill = buildSkill(abs, scope, drawer, managedNames);
+    const abs = join(skillsDir, entry.name);
+    const id = skillIdForPath(abs);
+    if (scan.remaining && !scan.remaining.has(id)) continue;
+    const skill = buildSkill(abs, id, entry, scope, drawer, scan);
     if (!skill) continue;
-    seen.add(abs);
-    into.push(skill);
+    scan.skills.push(skill);
+    scan.remaining?.delete(id);
+    if (scan.remaining && !scan.remaining.size) return;
   }
 }
 
@@ -425,13 +435,11 @@ function walkPluginTree(
   absRoot: string,
   relBase: string,
   scope: SkillScope,
-  managedNames: Set<string>,
-  into: InstalledSkill[],
-  seen: Set<string>,
+  scan: Scan,
   depth: number,
   active: Set<string> | null,
 ): void {
-  if (depth > MAX_PLUGIN_DEPTH) return;
+  if (depth > MAX_PLUGIN_DEPTH || scan.remaining?.size === 0) return;
 
   for (const entry of safeReaddir(absRoot)) {
     if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
@@ -440,30 +448,24 @@ function walkPluginTree(
     const abs = join(absRoot, entry.name);
     const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
 
+    if (entry.isSymbolicLink() && !realChild(absRoot, abs)) continue;
     // Marketplaces are catalogs of plugins you could install, not plugins you have.
     if (rel === ".claude/plugins/marketplaces") continue;
     if (active && CLAUDE_PLUGIN_VERSION.test(rel) && !active.has(resolve(abs))) continue;
 
     if (entry.name === "skills") {
       const drawer = relBase || rel;
-      scanSkillsDir(
-        abs,
-        scope,
-        drawer.startsWith(".") ? drawer : `.${drawer}`,
-        managedNames,
-        into,
-        seen,
-      );
+      scanSkillsDir(abs, scope, drawer.startsWith(".") ? drawer : `.${drawer}`, scan);
       continue;
     }
 
-    walkPluginTree(abs, rel, scope, managedNames, into, seen, depth + 1, active);
+    walkPluginTree(abs, rel, scope, scan, depth + 1, active);
   }
 }
 
-function loadManagedNames(projectDir: string): Set<string> {
+function loadManagedNames(projectDir: string, loaded?: ReturnType<typeof readLock>): Set<string> {
   try {
-    const lock = JSON.parse(readFileSync(join(projectDir, "skills-lock.json"), "utf-8"));
+    const lock = loaded === undefined ? readLock(projectDir) : loaded;
     if (lock?.skills && typeof lock.skills === "object") {
       return new Set(
         Object.keys(lock.skills).filter(
@@ -476,37 +478,36 @@ function loadManagedNames(projectDir: string): Set<string> {
 }
 
 function knownDrawers(): string[] {
-  return [...new Set([".agents", ...Object.keys(drawerAgents())])];
+  return [...new Set([".agents", ...Object.keys(agents)])];
 }
 
-function scanRoot(
-  root: string,
-  scope: SkillScope,
-  managedNames: Set<string>,
-  into: InstalledSkill[],
-  seen: Set<string>,
-  projectDir: string,
-): void {
+function scanRoot(root: string, scope: SkillScope, scan: Scan, projectDir: string): void {
   const scannedSkillsDirs = new Set<string>();
 
   for (const drawer of knownDrawers()) {
     const skillsDir = join(root, drawer, "skills");
     scannedSkillsDirs.add(resolve(skillsDir));
-    scanSkillsDir(skillsDir, scope, drawer, managedNames, into, seen);
+    scanSkillsDir(skillsDir, scope, drawer, scan);
   }
 
   // Claude keeps the skills of the signed-in claude.ai account one level deeper.
-  for (const account of safeReaddir(join(root, SYNCED_DRAWER))) {
+  const synced = join(root, SYNCED_DRAWER);
+  const accounts = scope === "system" || realChild(root, synced) ? safeReaddir(synced) : [];
+  for (const account of accounts) {
+    if (!account.isDirectory() && !account.isSymbolicLink()) continue;
     const drawer = `${SYNCED_DRAWER}/${account.name}`;
-    scanSkillsDir(join(root, drawer), scope, drawer, managedNames, into, seen);
+    scanSkillsDir(join(root, drawer), scope, drawer, scan);
   }
 
-  const plugins = claudePlugins(root, projectDir);
+  if (scan.remaining?.size === 0) return;
+  const plugins = existsSync(join(root, ".claude", "plugins"))
+    ? claudePlugins(root, projectDir)
+    : null;
   const active = plugins && new Set(plugins.map((p) => p.path));
   for (const rel of PLUGIN_WALK_ROOTS) {
     const abs = join(root, rel);
-    if (!existsSync(abs)) continue;
-    walkPluginTree(abs, rel, scope, managedNames, into, seen, 0, active);
+    if (!existsSync(abs) || (scope === "project" && !realChild(root, abs))) continue;
+    walkPluginTree(abs, rel, scope, scan, 0, active);
   }
 
   for (const entry of safeReaddir(root)) {
@@ -515,23 +516,30 @@ function scanRoot(
     if (scope === "system" && SKIP_HOME_DOTDIRS.has(entry.name)) continue;
     const skillsDir = resolve(root, entry.name, "skills");
     if (scannedSkillsDirs.has(skillsDir)) continue;
-    if (!existsSync(skillsDir)) continue;
-    scanSkillsDir(skillsDir, scope, entry.name, managedNames, into, seen);
+    scanSkillsDir(skillsDir, scope, entry.name, scan);
   }
 }
 
-export function scanInstalledSkills(opts: InventoryOptions): Inventory {
+function scanPaths(opts: InventoryOptions, options: ScanOptions) {
   const projectDir = resolve(opts.projectDir);
-  const homeDir = resolve(opts.homeDir || homedir());
-  const managedNames = loadManagedNames(projectDir);
-  const skills: InstalledSkill[] = [];
-  const seen = new Set<string>();
-
-  scanRoot(projectDir, "project", managedNames, skills, seen, projectDir);
-  if (resolve(homeDir) !== projectDir) {
-    scanRoot(homeDir, "system", managedNames, skills, seen, projectDir);
+  const homeDir = resolveHomeDir(opts.homeDir);
+  const scan: Scan = {
+    projectDir,
+    managed: loadManagedNames(projectDir, options.lock),
+    skills: [],
+    remaining: options.ids && new Set(options.ids),
+    includeFiles: options.includeFiles !== false,
+    contents: new Map(),
+  };
+  scanRoot(projectDir, "project", scan, projectDir);
+  if (homeDir !== projectDir && scan.remaining?.size !== 0) {
+    scanRoot(homeDir, "system", scan, projectDir);
   }
+  return { projectDir, homeDir, skills: scan.skills, body: scan.body };
+}
 
+export function scanInstalledSkills(opts: InventoryOptions, options: ScanOptions = {}): Inventory {
+  const { projectDir, homeDir, skills } = scanPaths(opts, options);
   skills.sort((a, b) => {
     if (a.scope !== b.scope) return a.scope === "project" ? -1 : 1;
     if (a.drawer !== b.drawer) return a.drawer.localeCompare(b.drawer);
@@ -610,7 +618,7 @@ type LockEntry = Partial<Record<"source" | "installedAt" | "updatedAt", unknown>
 
 function readJsonFile(path: string): any {
   try {
-    return JSON.parse(readFileSync(path, "utf-8"));
+    return JSON.parse(readRegularFile(path, 8 * 1024 * 1024).toString("utf8"));
   } catch {
     return null;
   }
@@ -744,7 +752,7 @@ export function setSkillAgent(
   enabled: boolean,
   opts: InventoryOptions,
 ): void {
-  const { skills } = scanInstalledSkills(opts);
+  const { skills } = scanInstalledSkills(opts, { includeFiles: false });
   const skill = findLibrarySkill(id, skills, opts);
   if (skill.plugin) throw new Error(`Managed by ${skill.plugin}`);
   const target = agentTargets(skills, opts).find((a) => a.drawer === drawer);
@@ -783,21 +791,20 @@ export function setSkillAgent(
 /** Remove skills completely: the original first, then whatever links or copies remain. */
 export function uninstallSkills(ids: string[], opts: InventoryOptions): RemoveResult {
   const result: RemoveResult = { removed: [], errors: [] };
-  for (const id of ids) {
+  const { skills } = scanInstalledSkills(opts, { includeFiles: false });
+  const byId = new Map(skills.map((skill) => [skill.id, skill]));
+  const library = new Map(buildLibrary(skills, opts).map((skill) => [skill.id, skill]));
+  for (const id of new Set(ids)) {
     try {
-      const skill = findLibrarySkill(id, scanInstalledSkills(opts).skills, opts);
-      if (skill.plugin) throw new Error(`Managed by ${skill.plugin}`);
-      const [source, ...others] = skill.placements;
-      const first = removeInstalledSkills([source.id], opts);
-      const left = others.filter((p) => lstatSync(p.path, { throwIfNoEntry: false }));
-      const rest = first.errors.length
-        ? { errors: [] }
-        : removeInstalledSkills(
-            left.map((p) => p.id),
-            opts,
-          );
-      const [failure] = [...first.errors, ...rest.errors];
-      if (failure) throw new Error(failure.error);
+      const skill = library.get(id);
+      if (!skill) throw new Error("Skill not found. Reload and try again");
+      if (skill.plugin) throw new Error("Managed by " + skill.plugin);
+      // The first removal may also unlink the other placements. Recheck
+      // each remaining entry on disk before removing it.
+      for (const placement of skill.placements) {
+        if (placement.id !== id && !lstatSync(placement.path, { throwIfNoEntry: false })) continue;
+        removePlacement(byId.get(placement.id)!, opts, "uninstall");
+      }
       result.removed.push(id);
     } catch (error) {
       result.errors.push({ id, error: (error as Error).message });
@@ -807,44 +814,35 @@ export function uninstallSkills(ids: string[], opts: InventoryOptions): RemoveRe
 }
 
 export function findInstalledSkill(id: string, opts: InventoryOptions): InstalledSkill | null {
-  return scanInstalledSkills(opts).skills.find((skill) => skill.id === id) || null;
+  return scanPaths(opts, { ids: new Set([id]) }).skills[0] ?? null;
 }
 
 export function readSkillDetail(id: string, opts: InventoryOptions): SkillDetail | null {
-  const skill = findInstalledSkill(id, opts);
-  if (!skill) return null;
-  const readKind: SkillKind =
-    skill.kind === "file" || (skill.kind === "symlink" && skill.path.toLowerCase().endsWith(".md"))
-      ? "file"
-      : "folder";
-  const content = skill.broken
-    ? ""
-    : readSkillMarkdown(skill.path, readKind).slice(0, MAX_BODY_CHARS);
-  const { body } = parseFrontmatter(content);
-  return { ...skill, body };
+  const { body, skills } = scanPaths(opts, { ids: new Set([id]) });
+  return skills[0] ? { ...skills[0], body: body ?? "" } : null;
 }
 
-export function readSkillFile(
-  id: string,
-  relPath: string,
-  opts: InventoryOptions,
-): { path: string; content: string } | null {
-  const skill = findInstalledSkill(id, opts);
-  if (!skill || skill.kind === "file") return null;
-
-  const normalized = relPath.split("\\").join("/").replace(/^\/+/, "");
-  if (!normalized || normalized.split("/").some((part) => part === ".." || part === "")) {
+export function readSkillFile(id: string, relPath: string, opts: InventoryOptions) {
+  const path = relPath.replaceAll("\\", "/");
+  const parts = path.split("/");
+  if (
+    parts.some(
+      (part) => !part || part.startsWith(".") || SKIP_DIRS.has(part) || /[:\x00-\x1f]/.test(part),
+    )
+  ) {
     return null;
   }
-
-  const abs = resolve(skill.path, ...normalized.split("/"));
-  if (!isInside(skill.path, abs)) return null;
-  if (!existsSync(abs)) return null;
-
+  const skill = findInstalledSkill(id, opts);
+  if (!skill || skill.broken || skill.kind === "file") return null;
+  const file = realChild(skill.path, join(skill.path, ...parts));
+  if (!file) return null;
   try {
-    if (!statSync(abs).isFile() || !isInside(realpathSync(skill.path), realpathSync(abs)))
-      return null;
-    return { path: normalized, content: readFileSync(abs, "utf-8").slice(0, MAX_BODY_CHARS) };
+    const target = relative(realpathSync.native(skill.path), file);
+    if (target.split(sep).some((part) => part.startsWith(".") || SKIP_DIRS.has(part))) return null;
+    const content = readRegularFile(file, MAX_BODY_CHARS * 4, true)
+      .toString("utf8")
+      .slice(0, MAX_BODY_CHARS);
+    return { path, content, files: skill.files };
   } catch {
     return null;
   }
@@ -854,14 +852,11 @@ export function isSafeSkillPath(skillPath: string, opts: InventoryOptions): bool
   const projectDir = resolve(opts.projectDir);
   const homeDir = resolve(opts.homeDir || homedir());
   const abs = resolve(skillPath);
-  const roots = [projectDir, homeDir].filter((root, i, all) => all.indexOf(root) === i);
-  const underRoot = roots.some((root) => isInside(root, abs));
-  if (!underRoot) return false;
-
-  const parts = abs.split(sep);
-  const skillsIndex = parts.lastIndexOf("skills");
-  if (skillsIndex === -1 || skillsIndex === parts.length - 1) return false;
-  return parts.length > skillsIndex + 1;
+  return [projectDir, homeDir].some((root) => {
+    if (!isInside(root, abs)) return false;
+    const parts = relative(root, abs).split(sep);
+    return parts.length === 3 && parts[0].startsWith(".") && parts[1] === "skills";
+  });
 }
 
 function removeProjectAgentLinks(
@@ -907,60 +902,80 @@ function unlinkBrokenLink(path: string) {
   throw new Error("Link target now exists");
 }
 
+function removePlacement(
+  skill: InstalledSkill,
+  opts: InventoryOptions,
+  mode: "uninstall" | "broken-links",
+) {
+  const plugin = pluginName(skill.drawer);
+  const root = skill.scope === "project" ? resolve(opts.projectDir) : resolveHomeDir(opts.homeDir);
+  if (!isInside(realpathSync(root), realpathSync(dirname(skill.path))))
+    throw new Error("Outside project or home");
+  if (mode === "broken-links") {
+    // Never cascade link cleanup into agent copies or the project lock.
+    unlinkBrokenLink(skill.path);
+    return;
+  }
+  if (plugin) throw new Error("Managed by " + plugin);
+  if (!isSafeSkillPath(skill.path, opts))
+    throw new Error("refusing to delete path outside a skills drawer");
+  checkDrawer(root, skill.drawer);
+  const stat = lstatSync(skill.path);
+  const sameKind =
+    skill.kind === "symlink"
+      ? stat.isSymbolicLink() && readlinkSync(skill.path) === skill.linkTarget
+      : skill.kind === "file"
+        ? stat.isFile()
+        : stat.isDirectory() && existsSync(join(skill.path, "SKILL.md"));
+  if (!sameKind) throw new Error("Skill changed. Reload and try again");
+
+  const name = basename(skill.path);
+  const canonical = skill.scope === "project" && skill.drawer === ".agents";
+  const lock = canonical ? readLock(root) : null;
+  const record = lock?.skills[name];
+  const managed = record?.sourceType === "autoskills-registry";
+  const hash = managed ? lockedBundleHash(lock, name) : undefined;
+  if (managed && (hash || lock?.version === 2)) {
+    const portable = lock?.version === 2 && !!record.bundleHash;
+    const current = inspectBundle(skill.path, portable);
+    if (
+      !current ||
+      current.hash !== hash ||
+      (portable && current.portableHash !== record.computedHash)
+    )
+      throw new Error("Local changes protected");
+  }
+  if (stat.isDirectory()) rmSync(skill.path, { recursive: true });
+  else unlinkSync(skill.path);
+  if (canonical) {
+    removeProjectAgentLinks(root, name, skill.path, hash);
+    if (lock && record) {
+      delete lock.skills[name];
+      saveLock(root, lock);
+    }
+  }
+}
+
 export function removeInstalledSkills(
   ids: string[],
   opts: InventoryOptions,
   mode: "uninstall" | "broken-links" = "uninstall",
 ): RemoveResult {
-  const inventory = scanInstalledSkills(opts);
-  const byId = new Map(inventory.skills.map((skill) => [skill.id, skill]));
-  const removed: string[] = [];
-  const errors: { id: string; error: string }[] = [];
-
-  for (const id of ids) {
-    const skill = byId.get(id);
-    if (!skill) {
-      errors.push({ id, error: "skill not found" });
-      continue;
-    }
-    if (!isSafeSkillPath(skill.path, opts)) {
-      errors.push({ id, error: "refusing to delete path outside a skills drawer" });
-      continue;
-    }
-
+  const wanted = new Set(ids);
+  const { skills } = scanPaths(opts, { ids: wanted, includeFiles: false });
+  const byId = new Map(skills.map((skill) => [skill.id, skill]));
+  const result: RemoveResult = { removed: [], errors: [] };
+  for (const id of wanted) {
     try {
-      const root = skill.scope === "project" ? opts.projectDir : resolveHomeDir(opts.homeDir);
-      if (!isInside(realpathSync(root), realpathSync(dirname(skill.path))))
-        throw new Error("Outside project or home");
-      if (mode === "broken-links") {
-        // Never cascade link cleanup into agent copies or the project lock.
-        unlinkBrokenLink(skill.path);
-        removed.push(id);
-        continue;
-      }
-      const name = basename(skill.path);
-      const canonical = skill.scope === "project" && skill.drawer === ".agents";
-      const lock = canonical ? readLock(opts.projectDir) : null;
-      const record = lock?.skills[name];
-      const managed = record?.sourceType === "autoskills-registry";
-      const hash = managed ? lockedBundleHash(lock, name) : undefined;
-      if (managed && (hash || lock?.version === 2) && inspectBundle(skill.path)?.hash !== hash)
-        throw new Error("Local changes protected");
-      rmSync(skill.path, { recursive: true, force: true });
-      if (canonical) {
-        removeProjectAgentLinks(opts.projectDir, name, skill.path, hash);
-        if (lock && record) {
-          delete lock.skills[name];
-          saveLock(opts.projectDir, lock);
-        }
-      }
-      removed.push(id);
+      const skill = byId.get(id);
+      if (!skill) throw new Error("skill not found");
+      removePlacement(skill, opts, mode);
+      result.removed.push(id);
     } catch (err) {
-      errors.push({ id, error: (err as Error).message });
+      result.errors.push({ id, error: (err as Error).message });
     }
   }
-
-  return { removed, errors };
+  return result;
 }
 
 export function resolveHomeDir(homeDir?: string): string {

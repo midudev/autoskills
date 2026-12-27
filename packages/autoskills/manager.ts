@@ -1,5 +1,5 @@
 import { basename, join } from "node:path";
-import { readFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { inspectBundle, lockedBundleHash, readLock, checkDrawer } from "./integrity.ts";
 import { loadRegistry, securityCheckForSkillPath } from "./installer.ts";
 import { scanInstalledSkills, type InstalledSkill } from "./inventory.ts";
@@ -20,7 +20,8 @@ export function contextReport(inventory: InstalledSkill[]) {
       ...item.tokens,
     }))
     .sort((a, b) => b.instructions - a.instructions);
-  const names = new Set(entries.map((e) => e.name));
+  const names = new Map<string, number>();
+  for (const entry of entries) names.set(entry.name, (names.get(entry.name) ?? 0) + 1);
   const overlaps = [
     ["nodejs-backend-patterns", "nodejs-best-practices"],
     ["vue", "vue-best-practices"],
@@ -28,7 +29,7 @@ export function contextReport(inventory: InstalledSkill[]) {
     ["django-patterns", "django-expert"],
     ["prisma-database-setup", "prisma-postgres"],
   ].filter((group) => group.every((id) => names.has(id)));
-  const duplicates = [...names].filter((name) => entries.filter((e) => e.name === name).length > 1);
+  const duplicates = [...names.keys()].filter((name) => names.get(name)! > 1);
   return {
     entries,
     duplicates,
@@ -38,17 +39,26 @@ export function contextReport(inventory: InstalledSkill[]) {
   };
 }
 
-export function projectReport(
-  projectDir: string,
-  intent?: Intent,
-  inventory = scanInstalledSkills({ projectDir, homeDir: projectDir }).skills,
-) {
+export function projectReport(projectDir: string, intent?: Intent, inventory?: InstalledSkill[]) {
   const registry = loadRegistry();
   if (!registry) throw new Error("Missing skills registry");
   const hasSharedDirectory = checkDrawer(projectDir, ".agents");
   const lock = readLock(projectDir);
   const { items, workspaces } = recommend(projectDir, intent);
-  const local = inventory.filter((s) => s.scope === "project");
+  const local = inventory
+    ? inventory.filter((s) => s.scope === "project")
+    : scanInstalledSkills({ projectDir, homeDir: projectDir }, { lock }).skills;
+  const placements = new Map<string, InstalledSkill[]>();
+  for (const skill of local) {
+    const name = basename(skill.path);
+    const copies = placements.get(name);
+    if (copies) copies.push(skill);
+    else placements.set(name, [skill]);
+  }
+  const shared = join(projectDir, ".agents", "skills");
+  const names = hasSharedDirectory
+    ? new Set(readdirSync(shared).map((name) => name.toLowerCase()))
+    : null;
   const context = contextReport(local);
   const broken = local.filter((s) => s.broken).map((s) => s.path);
   const catalog = Object.entries(registry.skills).map(([name, entry]) => {
@@ -57,14 +67,19 @@ export function projectReport(
     const managed = record?.sourceType === "autoskills-registry";
     const lockedHash = lockedBundleHash(lock, name);
     const verifyPortable = managed && lock?.version === 2 && !!record.bundleHash;
-    const path = join(projectDir, ".agents", "skills", name);
-    const copies = local.filter((s) => basename(s.path) === name);
+    const copies = placements.get(name) ?? [];
     let bundle: ReturnType<typeof inspectBundle> = null;
     let problem = "";
+    let body = "";
     try {
-      if (hasSharedDirectory) bundle = inspectBundle(path, verifyPortable);
+      if (names?.has(name.toLowerCase())) {
+        bundle = inspectBundle(join(shared, name), verifyPortable, (text) => {
+          body = text;
+        });
+      }
     } catch (err) {
       problem = (err as Error).message;
+      body = "";
     }
     const status =
       problem && managed
@@ -95,7 +110,6 @@ export function projectReport(
     const security = securityCheckForSkillPath(entry.skillPath)!;
     const canonical = copies.find((s) => s.drawer === ".agents");
     const allowedTools = canonical?.frontmatter["allowed-tools"];
-    const body = bundle?.files["SKILL.md"] ? readFileSync(join(path, "SKILL.md"), "utf8") : "";
     const networkHints = [
       ...new Set(
         [...body.matchAll(/(?:^|[\s`$])(curl|wget|npx|pnpm dlx|bunx|gh api)\s/gm)].map((m) => m[1]),
@@ -128,7 +142,8 @@ export function projectReport(
       essential: suggestion?.essential ?? false,
     };
   });
-  const recommended = [...items.keys()].flatMap((name) => catalog.filter((c) => c.name === name));
+  const byName = new Map(catalog.map((entry) => [entry.name, entry]));
+  const recommended = [...items.keys()].flatMap((name) => byName.get(name) ?? []);
   const skills = catalog.filter((c) => c.status !== "available");
   const unknown = Object.entries(lock?.skills ?? {})
     .filter(
@@ -156,7 +171,7 @@ export function projectReport(
     pending: skills.filter((s) => s.security.status === "pending").length,
   };
   const unmanaged = local
-    .filter((s) => !s.managed && !catalog.some((c) => basename(s.path) === c.name))
+    .filter((s) => !s.managed && !byName.has(basename(s.path)))
     .map((s) => ({
       name: s.name,
       agent: s.agent,

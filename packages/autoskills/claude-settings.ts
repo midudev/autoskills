@@ -2,7 +2,7 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
-  readFileSync,
+  lstatSync,
   readdirSync,
   realpathSync,
   renameSync,
@@ -13,6 +13,7 @@ import {
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { readRegularFile } from "./files.ts";
 
 /** A Claude Code plugin that applies to the current project. */
 export interface ClaudePlugin {
@@ -30,7 +31,10 @@ type Settings = Record<string, any>;
 
 function readJson(path: string): Settings | null {
   try {
-    const value = JSON.parse(readFileSync(path, "utf-8"));
+    if (!existsSync(path)) return null;
+    const value = JSON.parse(
+      readRegularFile(realpathSync.native(path), 8 * 1024 * 1024).toString("utf8"),
+    );
     return value && typeof value === "object" ? value : null;
   } catch {
     return null;
@@ -42,7 +46,7 @@ const userSettingsPath = (homeDir: string) => join(homeDir, ".claude", "settings
 /** One settings key merged entry by entry. The local file wins over project, and project over user. */
 function mergedSetting(key: string, homeDir: string, projectDir: string): Settings {
   return Object.assign(
-    {},
+    Object.create(null),
     ...[
       userSettingsPath(homeDir),
       join(projectDir, ".claude", "settings.json"),
@@ -75,10 +79,16 @@ export function claudePlugins(homeDir: string, projectDir: string): ClaudePlugin
   const record = readJson(join(root, "installed_plugins.json"));
   for (const [id, installs] of Object.entries(record?.plugins ?? {})) {
     if (!Array.isArray(installs)) continue;
-    for (const { scope, projectPath, installPath, version } of installs) {
+    for (const install of installs) {
+      if (!install || typeof install !== "object") continue;
+      const { scope, projectPath, installPath, version } = install;
       if (!["user", "project", "local"].includes(scope) || typeof installPath !== "string")
         continue;
-      if (scope !== "user" && !(projectPath && contains(projectPath, projectDir))) continue;
+      if (
+        scope !== "user" &&
+        !(typeof projectPath === "string" && projectPath && contains(projectPath, projectDir))
+      )
+        continue;
       const [name, source = ""] = id.split("@");
       plugins.push({
         id,
@@ -127,7 +137,7 @@ export function setSyncedSkills(
 ): void {
   const path = userSettingsPath(homeDir);
   let settings: Settings = {};
-  if (existsSync(path)) {
+  if (lstatSync(path, { throwIfNoEntry: false })) {
     const current = readJson(path);
     // Never replace a file we could not understand.
     if (!current || Array.isArray(current)) throw new Error("Could not read " + path);
@@ -147,7 +157,7 @@ export function setSyncedSkills(
   const mode = existsSync(target) ? statSync(target).mode & 0o777 : 0o600;
   const temp = `${target}.${randomUUID()}`;
   try {
-    writeFileSync(temp, JSON.stringify(settings, null, 2) + "\n", { flag: "wx" });
+    writeFileSync(temp, JSON.stringify(settings, null, 2) + "\n", { flag: "wx", mode: 0o600 });
     chmodSync(temp, mode);
     renameSync(temp, target);
   } finally {
