@@ -20,6 +20,7 @@ type Apply = (temp: string, undo: Undo[]) => LockedSkill | null | undefined;
 interface Edit {
   name: string;
   temp: string;
+  dev: number;
   ino: number;
   apply: Apply;
   undo: Undo[];
@@ -52,7 +53,8 @@ export class ProjectEdits {
     const shared = join(this.dir, ".agents", "skills");
     if (!checkDrawer(this.dir, ".agents")) mkdirSync(shared, { recursive: true });
     const temp = mkdtempSync(join(shared, ".autoskills-"));
-    const edit: Edit = { name, temp, ino: lstatSync(temp).ino, apply, undo: [] };
+    const { dev, ino } = lstatSync(temp);
+    const edit: Edit = { name, temp, dev, ino, apply, undo: [] };
     try {
       prepare?.(temp);
       this.edits.set(name, edit);
@@ -65,7 +67,7 @@ export class ProjectEdits {
   private check(edit: Edit) {
     checkDrawer(this.dir, ".agents");
     const stat = lstatSync(edit.temp);
-    if (!stat.isDirectory() || stat.ino !== edit.ino)
+    if (!stat.isDirectory() || stat.dev !== edit.dev || stat.ino !== edit.ino)
       throw new Error("Staging directory changed: " + edit.temp);
   }
 

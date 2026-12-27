@@ -14,6 +14,35 @@ describe("project edits", () => {
     computedHash: "1".repeat(64),
   };
 
+  it("only discards its own staging directory on failure or cancellation", () => {
+    const batch = new ProjectEdits(tmp.path);
+    const skills = join(tmp.path, ".agents/skills");
+    const apply = () => pin;
+    throws(
+      () =>
+        batch.stage("first", apply, (temp) => {
+          writeFile(temp, "new/SKILL.md");
+          throw new Error("cancelled");
+        }),
+      /cancelled/,
+    );
+    deepStrictEqual(readdirSync(skills), []);
+
+    let staging = "";
+    batch.stage("second", apply, (temp) => {
+      staging = temp;
+      writeFile(temp, "new/SKILL.md", "staged");
+    });
+    renameSync(staging, staging + ".saved");
+    writeFile(staging, "keep.md", "different directory");
+    const errors = new Map<string, string>();
+    batch.discard(errors);
+    match(errors.get("second")!, /Staging directory changed/);
+    strictEqual(readFileSync(join(staging, "keep.md"), "utf8"), "different directory");
+    strictEqual(readFileSync(join(staging + ".saved", "new/SKILL.md"), "utf8"), "staged");
+    strictEqual(readLock(tmp.path), null);
+  });
+
   it("discards interrupted staging without publishing or touching another operation", () => {
     const batch = new ProjectEdits(tmp.path);
     const skills = join(tmp.path, ".agents/skills");

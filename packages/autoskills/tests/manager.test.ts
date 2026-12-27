@@ -235,6 +235,21 @@ describe("manager lifecycle", () => {
     match((await run(["add", "other/repo/astro", "-y"], 1)).error, /Unknown/);
     strictEqual(readFileSync(join(dir(), "notes.md"), "utf8"), "custom");
   });
+  it("reports an incomplete inspection without trusting partial results or updating the skill", async () => {
+    legacy();
+    const before = readFileSync(lock(), "utf8");
+    const other = join(tmp.path, "another");
+    writeFile(other, "SKILL.md", "separate");
+    symlinkSync(other, join(dir(), "linked"), "junction");
+    const item = (await run(["check"], 1)).skills[0];
+    strictEqual(item.status, "modified");
+    match(item.problem, /Unexpected link/);
+    strictEqual(item.localHash, undefined);
+    deepStrictEqual(item.networkHints, []);
+    match((await run(["update", "astro", "-y"], 1)).error, /protected/);
+    strictEqual(readFileSync(lock(), "utf8"), before);
+    strictEqual(readFileSync(join(other, "SKILL.md"), "utf8"), "separate");
+  });
   it("never overwrites a conflicting agent directory on install or removal", async () => {
     const args = ["add", "astro", "-y", "-a", "claude-code"];
     writeFile(tmp.path, ".claude/skills/astro/SKILL.md", "manual");
