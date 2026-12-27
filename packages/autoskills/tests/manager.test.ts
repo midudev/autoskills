@@ -323,6 +323,20 @@ describe("manager lifecycle", () => {
     strictEqual(skill.localHash, skill.registryHash);
     ok(!existsSync(join(tmp.path, ".agents/skills/deploy-to-vercel/Archive.zip")));
   });
+  it("lists scripts for an unmanaged alias even when its managed target was already inspected", async () => {
+    legacy();
+    writeFile(dir(), "tools/preview.js", "// fixture");
+    const agent = join(tmp.path, ".claude/skills");
+    mkdirSync(agent, { recursive: true });
+    symlinkSync(dir(), join(agent, "alias"), "junction");
+    const audit = await run(["audit"]);
+    deepStrictEqual(
+      audit.unmanaged.map((s: { scripts: string[] }) => s.scripts),
+      [["tools/preview.js"]],
+    );
+    deepStrictEqual(audit.skills[0].localScripts, ["tools/preview.js"]);
+    strictEqual(audit.skills[0].status, "modified");
+  });
   it("limits diffs and retains inserted and deleted line numbers", () => {
     deepStrictEqual(lineChanges("a\nb\nc", "a\nd\nc"), ["- 2  b", "+ 2  d"]);
     deepStrictEqual(lineChanges("", "a\nb\nc\nd\n", 2), ["+ 1  a", "+ 2  b"]);

@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import { deepStrictEqual, notEqual, equal, match, ok, throws } from "node:assert/strict";
-import { existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -130,6 +130,25 @@ describe("scanInstalledSkills", () => {
     equal(skills[1].kind, "symlink");
     equal(readSkillDetail(skills[1].id, opts)?.body, "# Local skill");
     equal(readSkillFile(skills[1].id, "other.txt", opts), null);
+  });
+
+  it("resolves links with an intermediate directory before reusing a cached skill", () => {
+    const opts = { projectDir: tmp.path, homeDir: tmp.path };
+    const shared = join(tmp.path, ".agents/skills");
+    const agent = join(tmp.path, ".claude/skills");
+    writeSkill(tmp.path, ".agents/skills", "original", "Shared");
+    writeSkill(tmp.path, "other", "original", "Actual target");
+    mkdirSync(join(tmp.path, "other/subdir"), { recursive: true });
+    mkdirSync(agent, { recursive: true });
+    symlinkSync(join(tmp.path, "other/subdir"), join(shared, "nested"), "junction");
+    // Keep the literal parent component. Resolving it lexically would choose
+    // the already scanned .agents/skills/original instead of other/original.
+    const link = join(agent, "alias");
+    symlinkSync("../../.agents/skills/nested/../original", link, "dir");
+    const alias = scanInstalledSkills(opts).skills.find((s) => s.drawer === ".claude");
+    // Let the platform resolve parent components (Windows can normalize earlier).
+    const actual = readFileSync(join(realpathSync.native(link), "SKILL.md"), "utf8");
+    equal(alias?.description, parseFrontmatter(actual).frontmatter.description);
   });
 
   it("counts linked files once and keeps same-name global and project removals separate", () => {

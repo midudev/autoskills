@@ -464,7 +464,8 @@ async function execute(argv: string[], { cwd, tty: terminal, log }: CliOptions, 
   if (command === "ui") return ui();
   if (command === "list") {
     const library = buildLibrary(
-      scanInstalledSkills({ projectDir }, { includeFiles: false }).skills,
+      // The library reads origin metadata only for drawers that use it.
+      scanInstalledSkills({ projectDir }, { includeFiles: false, lock: null }).skills,
       { projectDir },
     );
     return json ? log(JSON.stringify(library)) : listInstalled(log, library);

@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, hash, randomUUID } from "node:crypto";
 import { lstatSync, readdirSync, renameSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { readRegularFile } from "./files.ts";
@@ -83,7 +83,7 @@ export function checkDrawer(dir: string, drawer: string) {
 }
 
 export function digest(data: Buffer | string) {
-  return createHash("sha256").update(data).digest("hex");
+  return hash("sha256", data, "hex");
 }
 
 // https://github.com/vercel-labs/skills#lock-file-content-hash

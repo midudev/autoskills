@@ -14,9 +14,15 @@ import {
   mkdirSync,
   symlinkSync,
 } from "node:fs";
-import { createHash } from "node:crypto";
 import { homedir } from "node:os";
-import { readLock, saveLock, inspectBundle, checkDrawer, lockedBundleHash } from "./integrity.ts";
+import {
+  readLock,
+  saveLock,
+  inspectBundle,
+  checkDrawer,
+  lockedBundleHash,
+  digest,
+} from "./integrity.ts";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 
 import { isInside, realChild, readRegularFile } from "./files.ts";
@@ -161,7 +167,7 @@ const MAX_PLUGIN_DEPTH = 6;
 const agents: Record<string, string> = { ...DRAWER_AGENTS, ...AGENT_FOLDER_MAP };
 
 export function skillIdForPath(skillPath: string): string {
-  return createHash("sha256").update(resolve(skillPath)).digest("hex").slice(0, 20);
+  return digest(resolve(skillPath)).slice(0, 20);
 }
 
 export function parseFrontmatter(content: string): {
@@ -275,10 +281,16 @@ function listSkillFiles(skillPath: string, kind: SkillKind): string[] {
 }
 
 interface ScanOptions {
-  includeFiles?: boolean;
+  includeFiles?: boolean | ((name: string, managed: boolean) => boolean);
   ids?: ReadonlySet<string>;
   names?: ReadonlySet<string>;
   lock?: ReturnType<typeof readLock>;
+}
+
+interface SkillContents {
+  isFile: boolean;
+  data: Pick<InstalledSkill, "description" | "frontmatter" | "contentId" | "tokens">;
+  files?: string[];
 }
 
 interface Scan {
@@ -288,18 +300,12 @@ interface Scan {
   skills: InstalledSkill[];
   remaining?: Set<string>;
   names?: ReadonlySet<string>;
-  includeFiles: boolean;
-  contents: Map<
-    string,
-    {
-      isFile: boolean;
-      data: Pick<InstalledSkill, "description" | "frontmatter" | "contentId" | "tokens" | "files">;
-    }
-  >;
+  includeFiles: NonNullable<ScanOptions["includeFiles"]>;
+  contents: Map<string, SkillContents>;
   body?: string;
 }
 
-function readContents(path: string, kind: "file" | "folder", scan: Scan) {
+function readContents(path: string, kind: "file" | "folder", scan: Scan): SkillContents | null {
   const file = kind === "file" ? path : join(path, "SKILL.md");
   // A directory may itself be a linked skill. Its entry point must still
   // belong to that skill, not point to an unrelated file on the machine.
@@ -310,7 +316,7 @@ function readContents(path: string, kind: "file" | "folder", scan: Scan) {
   const text = readRegularFile(target, 4 * 1024 * 1024, true).toString("utf8");
   const { frontmatter, body } = parseFrontmatter(text.slice(0, MAX_BODY_CHARS));
   const description = (frontmatter.description || "").trim();
-  const result = {
+  const data = {
     contentId: skillIdForPath(target),
     frontmatter,
     description,
@@ -318,9 +324,9 @@ function readContents(path: string, kind: "file" | "folder", scan: Scan) {
       description: Math.ceil(description.length / 4),
       instructions: Math.ceil(text.length / 4),
     },
-    files: scan.includeFiles ? listSkillFiles(path, kind) : [],
   };
-  scan.contents.set(path, { isFile: kind === "file", data: result });
+  const result = { isFile: kind === "file", data };
+  scan.contents.set(path, result);
   if (scan.remaining?.size === 1) scan.body = body;
   return result;
 }
@@ -339,12 +345,20 @@ function buildSkill(
   if (!linked && !isFile && !entry.isDirectory()) return null;
 
   let linkTarget: string | null = null;
+  const managed = scope === "project" && scan.managed.has(entry.name);
   let path = join(realDir, entry.name);
   let broken = false;
   if (linked) {
     try {
       linkTarget = readlinkSync(abs);
-      path = realpathSync.native(abs);
+      // Reuse a known canonical target only for a direct, normalized link.
+      // Paths such as link/../name must go through the filesystem.
+      const target = resolve(realDir, linkTarget);
+      path =
+        scan.contents.has(target) &&
+        (target === linkTarget || relative(realDir, target) === linkTarget)
+          ? target
+          : realpathSync.native(abs);
       // The shared directory is scanned first. Reuse its type as well as
       // its contents when a second agent points to the same skill.
       const cached = scan.contents.get(path);
@@ -377,13 +391,21 @@ function buildSkill(
       if (linked && scope === "project" && !realChild(scan.projectDir, abs)) return null;
     }
     try {
-      contents =
-        scan.contents.get(path)?.data ?? readContents(path, isFile ? "file" : "folder", scan);
+      const kind = isFile ? "file" : "folder";
+      const cached = scan.contents.get(path) ?? readContents(path, kind, scan);
+      if (!cached) return null;
+      const include =
+        typeof scan.includeFiles === "function"
+          ? scan.includeFiles(entry.name, managed)
+          : scan.includeFiles;
+      contents = {
+        ...cached.data,
+        files: include ? (cached.files ??= listSkillFiles(path, kind)) : [],
+      };
     } catch {
       return null;
     }
   }
-  if (!contents) return null;
   const skill: InstalledSkill = {
     ...contents,
     id,
@@ -395,7 +417,7 @@ function buildSkill(
     kind: linked ? "symlink" : isFile ? "file" : "folder",
     linkTarget,
     broken,
-    managed: scope === "project" && scan.managed.has(entry.name),
+    managed,
   };
   return skill;
 }
@@ -529,7 +551,7 @@ function scanPaths(opts: InventoryOptions, options: ScanOptions) {
     skills: [],
     remaining: options.ids && new Set(options.ids),
     names: options.names,
-    includeFiles: options.includeFiles !== false,
+    includeFiles: options.includeFiles ?? true,
     contents: new Map(),
   };
   scanRoot(projectDir, "project", scan, projectDir);
@@ -634,7 +656,7 @@ function readJsonFile(path: string): Metadata | null {
 
 function originOf(
   skill: InstalledSkill,
-  locks: Record<SkillScope, Metadata | null>,
+  locks: Partial<Record<SkillScope, Metadata | null>>,
   root: string,
   manifests: Map<string, Metadata | null>,
 ) {
@@ -674,31 +696,45 @@ function originOf(
   };
 }
 
-export function buildLibrary(skills: InstalledSkill[], opts: InventoryOptions): LibrarySkill[] {
+interface LibraryMetadata {
+  projectLock?: Metadata | null;
+  plugins?: NonNullable<ReturnType<typeof claudePlugins>>;
+}
+
+export function buildLibrary(
+  skills: InstalledSkill[],
+  opts: InventoryOptions,
+  { projectLock, plugins }: LibraryMetadata = {},
+): LibrarySkill[] {
+  if (!skills.length) return [];
   const home = resolveHomeDir(opts.homeDir);
   const project = resolve(opts.projectDir);
-  const locks = {
-    project: readJsonFile(join(project, "skills-lock.json")),
-    // Written by the skills CLI (skills.sh) for global installs.
-    system: readJsonFile(join(home, ".agents", ".skill-lock.json")),
-  };
+  const locks: Partial<Record<SkillScope, Metadata | null>> = { project: projectLock };
   const groups = new Map<string, InstalledSkill[]>();
   for (const skill of skills) {
+    if (skill.drawer === ".agents" && locks[skill.scope] === undefined) {
+      locks[skill.scope] = readJsonFile(
+        skill.scope === "project"
+          ? join(project, "skills-lock.json")
+          : join(home, ".agents", ".skill-lock.json"),
+      );
+    }
     const plugin = pluginName(skill.drawer);
     const key = JSON.stringify([skill.scope, plugin && skill.drawer, basename(skill.path)]);
     const group = groups.get(key);
     if (group) group.push(skill);
     else groups.set(key, [skill]);
   }
-  const plugins = claudePlugins(home, project) ?? [];
   const manifests = new Map<string, Metadata | null>();
-  const isHidden = hiddenSyncedSkills(home, project);
+  let isHidden: ReturnType<typeof hiddenSyncedSkills> | undefined;
   return [...groups.values()]
     .map((group) => {
       const placements = group.toSorted((a, b) => placementRank(a) - placementRank(b));
       const [source] = placements;
       const plugin = pluginName(source.drawer);
-      const owner = plugin && plugins.find((p) => isInside(p.path, source.path));
+      if (plugin) plugins ??= claudePlugins(home, project) ?? [];
+      const owner = plugin && plugins?.find((p) => isInside(p.path, source.path));
+      if (!owner && plugin === "claude.ai") isHidden ??= hiddenSyncedSkills(home, project);
       return {
         id: source.id,
         name: source.name,
@@ -707,7 +743,7 @@ export function buildLibrary(skills: InstalledSkill[], opts: InventoryOptions): 
         scope: source.scope,
         plugin,
         pluginId: owner ? owner.id : null,
-        enabled: owner ? owner.enabled : plugin !== "claude.ai" || !isHidden(source.name),
+        enabled: owner ? owner.enabled : plugin !== "claude.ai" || !isHidden?.(source.name),
         tokens: source.tokens,
         broken: source.broken,
         origin: originOf(source, locks, source.scope === "project" ? project : home, manifests),

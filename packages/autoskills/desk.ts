@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { realChild, readRegularFile } from "./files.ts";
-import { checkDrawer } from "./integrity.ts";
+import { checkDrawer, readLock } from "./integrity.ts";
 import { spawn } from "node:child_process";
 import { resolveTool, windowsCommand } from "./executables.ts";
 import { dirname, extname, join, resolve } from "node:path";
@@ -168,16 +168,22 @@ function strings(value: unknown, key: string): string[] {
 
 async function snapshot(opts: DeskOptions, compact: boolean) {
   const projectDir = resolve(opts.projectDir);
-  const projects = await detectProjectsAsync(projectDir);
   checkDrawer(projectDir, ".agents");
-  const inventory = scanInstalledSkills(inventoryOpts(opts), { includeFiles: !compact });
-  const report = projectReport(projectDir, undefined, { inventory: inventory.skills, projects });
+  const projects = await detectProjectsAsync(projectDir);
+  const lock = readLock(projectDir);
+  const inventory = scanInstalledSkills(inventoryOpts(opts), { lock, includeFiles: !compact });
+  const report = projectReport(projectDir, undefined, {
+    lock,
+    inventory: inventory.skills,
+    projects,
+  });
+  const plugins = claudePlugins(inventory.homeDir, projectDir) ?? [];
   const desk = {
     projectDir,
     homeDir: inventory.homeDir,
     agents: detectAgents(inventory.homeDir),
-    library: buildLibrary(inventory.skills, inventoryOpts(opts)),
-    plugins: claudePlugins(inventory.homeDir, projectDir) ?? [],
+    library: buildLibrary(inventory.skills, inventoryOpts(opts), { projectLock: lock, plugins }),
+    plugins,
     agentTargets: agentTargets(inventory.skills, inventoryOpts(opts)),
     detected: [...new Set(report.workspaces.flatMap((w) => w.technologies))],
   };

@@ -108,7 +108,14 @@ export function projectReport(
       ? []
       : scanInstalledSkills(
           { projectDir, homeDir: projectDir },
-          { lock, includeFiles, names: selected },
+          {
+            lock,
+            names: selected,
+            // Catalog candidates already get a full tree inspection below.
+            includeFiles:
+              includeFiles &&
+              ((name, managed) => !managed && !Object.hasOwn(registry.skills, name)),
+          },
         ).skills;
   const placements = new Map<string, InstalledSkill[]>();
   for (const skill of local) {
