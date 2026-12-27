@@ -32,7 +32,9 @@
   "type": "module",
   "scripts": {
     "build": "bun check && rm -rf dist && bun build ./main.ts --target=node --outdir=dist",
-    "test": "bun test --isolate",
+    "test": "bun test --isolate --parallel --dots",
+    "test:changed": "bun run test --changed",
+    "test:watch": "bun run test --watch",
     "test:node": "node --experimental-strip-types --test \"tests/*.test.ts\"",
     "validate:registry": "bun scripts/validate-registry.mjs",
     "prepublishOnly": "bun run validate:registry",

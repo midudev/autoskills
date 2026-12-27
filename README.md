@@ -115,6 +115,16 @@ bun run test
 bun run test:node
 ```
 
+For faster feedback while editing, run these from `packages/autoskills`.
+
+| Command                                          | Scope                                                                      |
+| ------------------------------------------------ | -------------------------------------------------------------------------- |
+| `bun run test:watch tests/manager.test.ts`       | Rerun one suite when its files change. Omit the path to watch all suites.  |
+| `bun run test:changed`                           | Run tests affected by uncommitted changes according to Bun's import graph. |
+| `bun run test tests/detect.test.ts -t "Next.js"` | Run matching tests in one file.                                            |
+
+The full Bun suite runs files in parallel with isolation. Run both full suites before submitting changes. Rebuild first if `dist/main.js` exists because the executable tests use that bundle.
+
 ## License
 
 [CC BY-NC 4.0](./LICENSE) · Created by [@midudev](https://midu.dev)

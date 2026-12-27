@@ -1,19 +1,26 @@
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
-import { beforeEach, afterEach } from "node:test";
+import { afterEach, type TestContext } from "node:test";
 
-export function useTmpDir(prefix: string = "autoskills-"): { path: string } {
-  const ctx = { path: "" };
-  beforeEach(() => {
-    ctx.path = mkdtempSync(join(tmpdir(), prefix));
-  });
+// Concurrent tests need their own directory, independent of suite hooks.
+export function createTmpDir(t: TestContext): string {
+  const dir = mkdtempSync(join(tmpdir(), "autoskills-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
 
+export function useTmpDir(prefix: string = "autoskills-"): { readonly path: string } {
+  let path: string | undefined;
   afterEach(() => {
-    rmSync(ctx.path, { recursive: true, force: true });
+    if (path) rmSync(path, { recursive: true, force: true });
+    path = undefined;
   });
-
-  return ctx;
+  return {
+    get path() {
+      return (path ??= mkdtempSync(join(tmpdir(), prefix)));
+    },
+  };
 }
 
 export function writePackageJson(dir: string, data: Record<string, unknown> = {}): void {
