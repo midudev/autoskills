@@ -5,6 +5,7 @@ import {
   lstatSync,
   renameSync,
   readlinkSync,
+  realpathSync,
   readdirSync,
   rmSync,
   symlinkSync,
@@ -80,6 +81,20 @@ interface InstallOptions {
 function relPathFromTo(from: string, to: string): string {
   const rel = relative(from, to);
   return rel.split("\\").join("/");
+}
+
+function pointsToSkill(path: string, canonicalDir: string) {
+  const link = readlinkSync(path);
+  const from = dirname(path);
+  const target = resolve(canonicalDir);
+  if (link === target || link === relative(from, target)) return true;
+  // Resolving a non-normal path in memory can hide an intermediate symlink.
+  if (resolve(from, link) !== target) return false;
+  try {
+    return realpathSync.native(path) === realpathSync.native(target);
+  } catch {
+    return false;
+  }
 }
 
 function getRegistryRawBaseUrls(opts: InstallOptions): string[] {
@@ -205,7 +220,6 @@ async function prepareSkill(
 
   const { skillName } = parseSkillPath(skillPath);
   if (!skillName) return fail(`invalid skill path: ${skillPath}`);
-  opts.onTrace?.(`resolving ${skillPath}`);
 
   const registry = loadRegistry();
   if (!registry) {
@@ -227,6 +241,7 @@ async function prepareSkill(
     securityCheck,
   });
   try {
+    opts.onTrace?.(`resolving ${skillPath}`);
     const files = manifestFiles(skillName, entry);
     verifyBundleHash(files, entry.bundleHash);
     const canonicalDir = join(projectDir, ".agents", "skills", skillName);
@@ -234,10 +249,10 @@ async function prepareSkill(
     const lock = batch.lock;
     const old = lock?.skills[skillName];
     const oldHash = lockedBundleHash(lock, skillName);
-    const checked = opts.frozen ? opts.checks?.get(canonicalDir) : undefined;
-    const current = checked ?? inspectBundle(canonicalDir, lock?.version === 2);
     if (old && (old.sourceType !== "autoskills-registry" || old.source !== entry.source))
       throw new Error("Different source. Existing skill protected.");
+    const checked = opts.frozen ? opts.checks?.get(canonicalDir) : undefined;
+    const current = checked ?? inspectBundle(canonicalDir, lock?.version === 2);
     if (
       current &&
       (current.hash !== (oldHash ?? entry.bundleHash) ||
@@ -252,6 +267,26 @@ async function prepareSkill(
       target === entry.bundleHash ? securityCheckForEntry(skillName, entry) : undefined;
     opts.onTrace?.("target bundle: " + target);
     const replace = current?.hash !== target;
+    const v2 = lock?.version === 2;
+    const writeLock = !opts.frozen && (oldHash !== target || (v2 && !old?.bundleHash));
+    // Reject occupied agent destinations before fetching or filling the cache.
+    const links: { folder: string; path: string; existing: boolean }[] = [];
+    for (const [folder, agent] of Object.entries(AGENT_FOLDER_MAP)) {
+      const requested = agents.includes(agent) && !(opts.keepAgents && old && current);
+      if (!requested && !old) continue;
+      const path = join(projectDir, folder, "skills", skillName);
+      const stat = lstatSync(path, { throwIfNoEntry: false });
+      if (!requested && !stat) continue;
+      checkDrawer(projectDir, folder);
+      if (stat?.isSymbolicLink() && pointsToSkill(path, canonicalDir)) continue;
+      if (stat && (!old || !stat.isDirectory() || inspectBundle(path)?.hash !== oldHash)) {
+        if (requested) throw new Error("Existing agent skill protected: " + path);
+        continue;
+      }
+      links.push({ folder, path, existing: !!stat });
+    }
+
+    if (!replace && !links.length && !writeLock) return done();
     let source: string | Map<string, Buffer> = canonicalDir;
     if (replace) {
       source =
@@ -263,32 +298,6 @@ async function prepareSkill(
           "Locked version unavailable. Use the matching autoskills version or restore its cache.",
         );
     }
-
-    checkDrawer(projectDir, ".agents");
-    const v2 = lock?.version === 2;
-    const writeLock = !opts.frozen && (oldHash !== target || (v2 && !old?.bundleHash));
-    const links: { folder: string; path: string; existing: boolean }[] = [];
-    for (const [folder, agent] of Object.entries(AGENT_FOLDER_MAP)) {
-      const requested = agents.includes(agent) && !(opts.keepAgents && old && current);
-      const path = join(projectDir, folder, "skills", skillName);
-      if (!requested && !old) continue;
-      const stat = lstatSync(path, { throwIfNoEntry: false });
-      if (!requested && !stat) continue;
-      checkDrawer(projectDir, folder);
-      if (
-        stat?.isSymbolicLink() &&
-        resolve(dirname(path), readlinkSync(path)) === resolve(canonicalDir)
-      )
-        continue;
-      if (stat && (!old || !stat.isDirectory() || inspectBundle(path)?.hash !== oldHash)) {
-        if (requested) throw new Error("Existing agent skill protected: " + path);
-        continue;
-      }
-      links.push({ folder, path, existing: !!stat });
-    }
-
-    if (!replace && !links.length && !writeLock) return done();
-    if (current && replace) rememberBundle(skillName, current.hash, canonicalDir);
     batch.stage(
       skillName,
       (temp, undo) => {
@@ -306,7 +315,10 @@ async function prepareSkill(
         if (inspectBundle(canonicalDir)?.hash !== current?.hash)
           throw new Error("Skill changed during installation");
         if (replace) {
-          if (current) backUp(canonicalDir, join(temp, "old"), undo);
+          if (current) {
+            rememberBundle(skillName, current.hash, canonicalDir);
+            backUp(canonicalDir, join(temp, "old"), undo);
+          }
           renameSync(staged, canonicalDir);
           undo.push(() => undoPublishedDirectory(canonicalDir, target));
         }
@@ -323,7 +335,7 @@ async function prepareSkill(
             undo.push(() => {
               checkDrawer(projectDir, folder);
               if (!lstatSync(path, { throwIfNoEntry: false })) return;
-              if (resolve(dirname(path), readlinkSync(path)) !== resolve(canonicalDir))
+              if (!pointsToSkill(path, canonicalDir))
                 throw new Error("Local changes protected: " + path);
               rmSync(path);
             });

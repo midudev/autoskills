@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -329,6 +330,53 @@ describe("verified bundles", () => {
       if (edit === "file") equal(readFileSync(join(dir, path), "utf8"), "my changes");
       else ok(!existsSync(join(dir, path)));
     }
+  });
+
+  it("checks agent destinations before any download and again before publication", async () => {
+    const { entry, projectDir, registryDir, packed } = fixture();
+    const skill = ".claude/skills/test/SKILL.md";
+    for (const phase of ["before", "during"]) {
+      const dir = join(projectDir, phase);
+      if (phase === "before") writeFile(dir, skill, "keep me");
+      let requests = 0;
+      const result = await installSkill(entry.skillPath, ["claude-code"], {
+        projectDir: dir,
+        registryDir,
+        fetchImpl: (async () => {
+          requests++;
+          if (phase === "during") writeFile(dir, skill, "keep me");
+          return new Response(packed);
+        }) as typeof fetch,
+      });
+      ok(!result.success, phase);
+      match(result.output, /Existing agent skill protected/);
+      equal(requests, phase === "before" ? 0 : 1);
+      equal(readFileSync(join(dir, skill), "utf8"), "keep me");
+      ok(!existsSync(join(dir, ".agents/skills/test")));
+      ok(!existsSync(join(dir, "skills-lock.json")));
+    }
+  });
+
+  it("only accepts an existing agent link that resolves to the managed skill", async () => {
+    const { entry, projectDir } = fixture();
+    const first = await installSkill(entry.skillPath, [], { projectDir });
+    ok(first.success, first.output);
+    const shared = join(projectDir, ".agents/skills");
+    const agent = join(projectDir, ".claude/skills");
+    const other = join(projectDir, "other/subdir");
+    mkdirSync(other, { recursive: true });
+    mkdirSync(agent, { recursive: true });
+    writeFile(projectDir, "other/test/SKILL.md", "unrelated");
+    symlinkSync(other, join(shared, "nested"), "junction");
+    const path = join(agent, "test");
+    symlinkSync("../../.agents/skills/nested/../test", path, "dir");
+    const actual = realpathSync.native(path);
+    const managed = realpathSync.native(join(shared, "test"));
+    const result = await installSkill(entry.skillPath, ["claude-code"], { projectDir });
+    equal(result.success, actual === managed);
+    if (actual !== managed) match(result.output, /Existing agent skill protected/);
+    equal(realpathSync.native(path), actual);
+    equal(readFileSync(join(projectDir, "other/test/SKILL.md"), "utf8"), "unrelated");
   });
 
   it("counts streamed bytes even with empty chunks and an inaccurate content length", async () => {
