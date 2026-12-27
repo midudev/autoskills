@@ -4,11 +4,21 @@ import {
   fstatSync,
   lstatSync,
   openSync,
+  readdirSync,
   readSync,
   readlinkSync,
   realpathSync,
 } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+
+/** A failed listing doesn't establish that a directory is empty. */
+export function entriesIn(dir: string) {
+  try {
+    return readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+}
 
 /** Strict descendant. Check canonical paths as well when following user links. */
 export function isInside(parent: string, child: string): boolean {

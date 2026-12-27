@@ -1,6 +1,6 @@
-import { existsSync, readdir, readdirSync, type Dirent } from "node:fs";
+import { existsSync, readdir, type Dirent } from "node:fs";
 import { join, resolve, isAbsolute } from "node:path";
-import { realChild, readRegularFile } from "./files.ts";
+import { entriesIn, realChild, readRegularFile } from "./files.ts";
 import { homedir } from "node:os";
 
 import type { Technology, ComboSkill, ConfigFileContentBlock } from "./skills-map.ts";
@@ -104,14 +104,6 @@ function isWebFile(name: string) {
 
 function descend(entry: Dirent) {
   return entry.isDirectory() && !entry.name.startsWith(".") && !SCAN_SKIP_DIRS.has(entry.name);
-}
-
-function entriesIn(dir: string) {
-  try {
-    return readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return null;
-  }
 }
 
 interface FileSignals {
@@ -250,13 +242,7 @@ function expandWorkspacePatterns(projectDir: string, patterns: string[]): string
     if (pattern.includes("*")) {
       const parent = join(projectDir, pattern.replace(/\/?\*.*$/, ""));
       if (resolve(parent) !== resolve(projectDir) && !realChild(projectDir, parent)) continue;
-      let entries: Dirent[];
-      try {
-        entries = readdirSync(parent, { withFileTypes: true });
-      } catch {
-        continue;
-      }
-      for (const entry of entries) {
+      for (const entry of entriesIn(parent) ?? []) {
         if (!entry.isDirectory() || SCAN_SKIP_DIRS.has(entry.name) || entry.name.startsWith("."))
           continue;
         const wsDir = join(parent, entry.name);
@@ -613,14 +599,9 @@ export function getInstalledSkillNames(projectDir: string): Set<string> {
     // Fall back to the local drawer when the lock is not readable.
   }
 
-  try {
-    const drawer = realChild(projectDir, join(projectDir, ".agents", "skills"));
-    if (!drawer) return new Set();
-    const entries = readdirSync(drawer, { withFileTypes: true });
-    return new Set(entries.filter((e) => e.isDirectory()).map((e) => e.name));
-  } catch {
-    return new Set();
-  }
+  const drawer = realChild(projectDir, join(projectDir, ".agents", "skills"));
+  const entries = drawer ? entriesIn(drawer) : null;
+  return new Set(entries?.filter((e) => e.isDirectory()).map((e) => e.name));
 }
 
 // ── Skill Collection ─────────────────────────────────────────

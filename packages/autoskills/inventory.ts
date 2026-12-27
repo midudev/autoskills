@@ -2,7 +2,6 @@ import {
   existsSync,
   lstatSync,
   type Dirent,
-  readdirSync,
   readlinkSync,
   rmSync,
   statSync,
@@ -16,7 +15,7 @@ import { homedir } from "node:os";
 import { readLock, inspectBundle, checkDrawer, lockedBundleHash, digest } from "./integrity.ts";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 
-import { isInside, pointsToSkill, realChild, readRegularFile } from "./files.ts";
+import { entriesIn, isInside, pointsToSkill, realChild, readRegularFile } from "./files.ts";
 import { AGENT_FOLDER_MAP } from "./skills-map.ts";
 import { claudePlugins, hiddenSyncedSkills } from "./claude-settings.ts";
 
@@ -138,7 +137,11 @@ const SKIP_HOME_DOTDIRS = new Set([
 ]);
 
 const SYNCED_DRAWER = ".claude/skills/synced";
-const PLUGIN_WALK_ROOTS = [".cursor/plugins", ".cursor/extensions", ".claude/plugins"];
+const PLUGIN_WALK_ROOTS = [
+  [".cursor", "plugins"],
+  [".cursor", "extensions"],
+  [".claude", "plugins"],
+] as const;
 
 const DRAWER_AGENTS: Record<string, string> = {
   ".agents": "universal",
@@ -219,14 +222,6 @@ export function parseFrontmatter(content: string): {
   return { frontmatter, body };
 }
 
-function safeReaddir(dir: string): import("node:fs").Dirent[] {
-  try {
-    return readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-}
-
 function agentForDrawer(drawer: string): string {
   if (agents[drawer]) return agents[drawer];
   const top = drawer.split("/")[0];
@@ -255,7 +250,7 @@ function listSkillFiles(skillPath: string, kind: SkillKind): string[] {
 
   function walk(dir: string, rel: string, depth: number): void {
     if (files.length >= MAX_SKILL_FILES || depth > 4) return;
-    for (const entry of safeReaddir(dir)) {
+    for (const entry of entriesIn(dir) ?? []) {
       if (files.length >= MAX_SKILL_FILES) return;
       if (entry.name.startsWith(".") || SKIP_DIRS.has(entry.name)) continue;
       const nextRel = rel ? `${rel}/${entry.name}` : entry.name;
@@ -434,7 +429,7 @@ function scanSkillsDir(skillsDir: string, scope: SkillScope, drawer: string, sca
     return;
   }
   if (!realDir) return;
-  for (const entry of safeReaddir(realDir)) {
+  for (const entry of entriesIn(realDir) ?? []) {
     if (entry.name.startsWith(".") || SKIP_DIRS.has(entry.name)) continue;
     if (scan.names && !scan.names.has(entry.name)) continue;
     const abs = join(skillsDir, entry.name);
@@ -470,7 +465,7 @@ function walkPluginTree(
 ): void {
   if (depth > MAX_PLUGIN_DEPTH || scan.remaining?.size === 0) return;
 
-  for (const entry of safeReaddir(absRoot)) {
+  for (const entry of entriesIn(absRoot) ?? []) {
     if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
     if (entry.name.startsWith(".") || SKIP_DIRS.has(entry.name)) continue;
 
@@ -510,44 +505,51 @@ function loadManagedNames(projectDir: string, loaded?: ReturnType<typeof readLoc
 
 const knownDrawers = Object.keys(agents);
 
+function drawerNames(root: string) {
+  return entriesIn(root)
+    ?.filter((e) => e.name.startsWith(".") && (e.isDirectory() || e.isSymbolicLink()))
+    .map((e) => e.name);
+}
+
 function scanRoot(root: string, scope: SkillScope, scan: Scan, projectDir: string): void {
-  const scannedSkillsDirs = new Set<string>();
+  // Full scans need the listing for custom agents anyway. A targeted lookup
+  // can finish in a known drawer without reading a large project or home.
+  const drawers = scan.remaining ? undefined : drawerNames(root);
+  const names = drawers && new Set(drawers.map((name) => name.toLowerCase()));
+  const possible = (drawer: string) => !names || names.has(drawer);
 
   for (const drawer of knownDrawers) {
-    const skillsDir = join(root, drawer, "skills");
-    scannedSkillsDirs.add(resolve(skillsDir));
-    scanSkillsDir(skillsDir, scope, drawer, scan);
+    if (!possible(drawer)) continue;
+    scanSkillsDir(join(root, drawer, "skills"), scope, drawer, scan);
     if (scan.remaining?.size === 0) return;
   }
 
   // Claude keeps the skills of the signed-in claude.ai account one level deeper.
-  const synced = join(root, SYNCED_DRAWER);
-  const accounts = root === scan.homeDir ? safeReaddir(synced) : [];
-  for (const account of accounts) {
+  const accounts =
+    root === scan.homeDir && possible(".claude") ? entriesIn(join(root, SYNCED_DRAWER)) : null;
+  for (const account of accounts ?? []) {
     if (!account.isDirectory() && !account.isSymbolicLink()) continue;
     const drawer = `${SYNCED_DRAWER}/${account.name}`;
     scanSkillsDir(join(root, drawer), scope, drawer, scan);
   }
 
   if (scan.remaining?.size === 0) return;
-  const plugins = existsSync(join(root, ".claude", "plugins"))
-    ? claudePlugins(root, projectDir)
-    : null;
-  const active = plugins && new Set(plugins.map((p) => p.path));
-  for (const rel of PLUGIN_WALK_ROOTS) {
-    const abs = join(root, rel);
+  for (const [drawer, folder] of PLUGIN_WALK_ROOTS) {
+    if (!possible(drawer)) continue;
+    const abs = join(root, drawer, folder);
     if (!existsSync(abs) || (scope === "project" && !realChild(root, abs))) continue;
-    walkPluginTree(abs, rel, scope, scan, 0, active);
+    const plugins = drawer === ".claude" ? claudePlugins(root, projectDir) : null;
+    const active = plugins && new Set(plugins.map((p) => p.path));
+    walkPluginTree(abs, drawer + "/" + folder, scope, scan, 0, active);
     if (scan.remaining?.size === 0) return;
   }
 
-  for (const entry of safeReaddir(root)) {
-    if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-    if (!entry.name.startsWith(".")) continue;
-    if (scope === "system" && SKIP_HOME_DOTDIRS.has(entry.name)) continue;
-    const skillsDir = resolve(root, entry.name, "skills");
-    if (scannedSkillsDirs.has(skillsDir)) continue;
-    scanSkillsDir(skillsDir, scope, entry.name, scan);
+  const custom = scan.remaining ? drawerNames(root) : drawers;
+  for (const drawer of custom ?? []) {
+    if (Object.hasOwn(agents, drawer) || (scope === "system" && SKIP_HOME_DOTDIRS.has(drawer)))
+      continue;
+    scanSkillsDir(join(root, drawer, "skills"), scope, drawer, scan);
+    if (scan.remaining?.size === 0) return;
   }
 }
 

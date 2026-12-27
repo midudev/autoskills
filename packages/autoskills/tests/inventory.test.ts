@@ -232,10 +232,11 @@ describe("scanInstalledSkills", () => {
     mkdirSync(project, { recursive: true });
 
     writeSkill(home, ".claude/skills", "user-claude");
-    writeSkill(home, ".warp/skills", "warp-skill");
+    const custom = writeSkill(home, ".warp/skills", "warp-skill");
     writeSkill(home, ".cursor/plugins/demo/skills", "plugin-skill");
 
-    const inventory = scanInstalledSkills({ projectDir: project, homeDir: home });
+    const opts = { projectDir: project, homeDir: home };
+    const inventory = scanInstalledSkills(opts);
     equal(
       inventory.skills.every((skill) => skill.scope === "system"),
       true,
@@ -245,6 +246,11 @@ describe("scanInstalledSkills", () => {
     ok(names.has("user-claude"));
     ok(names.has("warp-skill"));
     ok(names.has("plugin-skill"));
+    equal(readSkillDetail(skillIdForPath(custom), opts)?.drawer, ".warp");
+
+    // Agent discovery belongs to this scan, even if a drawer appeared later.
+    const added = writeSkill(project, ".agents/skills", "new-project-skill");
+    equal(scanInstalledSkills(opts).skills[0].path, added);
 
     const plugin = inventory.skills.find((skill) => skill.name === "plugin-skill");
     equal(plugin?.drawer, ".cursor/plugins/demo");
