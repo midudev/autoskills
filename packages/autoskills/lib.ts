@@ -155,7 +155,10 @@ function* projectFiles(dir: string, excluded: Set<string>): DirectoryWalk<FileSi
         if (!signals) continue;
         const lower = name.toLowerCase();
         const dot = lower.lastIndexOf(".");
-        if (dot >= 0) extensions.add(lower.slice(dot));
+        if (dot >= 0) {
+          const ext = lower.slice(dot);
+          if (extensionRules.has(ext)) extensions.add(ext);
+        }
         if (depth <= 3 && isWebFile(name)) frontend = true;
         if (/\.(slnx?|[cf]sproj|vbproj)$/.test(lower) || lower === "directory.build.props") {
           dotNet.add(join(base, name));
@@ -335,13 +338,35 @@ export function getAllPackageNames(pkg: Record<string, unknown> | null): string[
   ];
 }
 
-// Group checks by file once. A scan can then discard each manifest as soon
-// as all its rules have run, even in a solution with thousands of projects.
+// Index the static rules once. Each project only needs to look up the signals
+// it actually contains. Several technologies can share a file or extension.
+function indexRule<T>(index: Map<string, T[]>, key: string, rule: T) {
+  const rules = index.get(key);
+  if (rules) rules.push(rule);
+  else index.set(key, [rule]);
+}
+
+function rootKey(file: string) {
+  const slash = file.search(/[\\/]/);
+  return (slash < 0 ? file : file.slice(0, slash)).toLowerCase();
+}
+
+const packageRules = new Map<string, Technology[]>();
+const patternRules: { tech: Technology; patterns: RegExp[] }[] = [];
+const configRules = new Map<string, { tech: Technology; file: string }[]>();
+const extensionRules = new Map<string, Technology[]>();
+const gemRules = new Map<string, Technology[]>();
 type ContentRule = { tech: Technology; block: ConfigFileContentBlock };
 const namedRules = new Map<string, ContentRule[]>();
 const gradleRules: ContentRule[] = [];
 const dotNetRules: ContentRule[] = [];
 for (const tech of SKILLS_MAP) {
+  const { packages, packagePatterns, configFiles, fileExtensions, gems } = tech.detect;
+  for (const name of packages ?? []) indexRule(packageRules, name, tech);
+  if (packagePatterns) patternRules.push({ tech, patterns: packagePatterns });
+  for (const file of configFiles ?? []) indexRule(configRules, rootKey(file), { tech, file });
+  for (const ext of fileExtensions ?? []) indexRule(extensionRules, ext.toLowerCase(), tech);
+  for (const gem of gems ?? []) indexRule(gemRules, gem, tech);
   const blocks = tech.detect.configFileContent;
   if (!blocks) continue;
   for (const block of Array.isArray(blocks) ? blocks : [blocks]) {
@@ -349,11 +374,7 @@ for (const tech of SKILLS_MAP) {
     if (block.scanGradleLayout) gradleRules.push(rule);
     else if (block.scanDotNetLayout) dotNetRules.push(rule);
     else {
-      for (const file of block.files ?? []) {
-        const rules = namedRules.get(file) ?? [];
-        rules.push(rule);
-        namedRules.set(file, rules);
-      }
+      for (const file of block.files ?? []) indexRule(namedRules, file, rule);
     }
   }
 }
@@ -376,48 +397,31 @@ function detectTechnologiesInDir(
   { names, extensions, frontend, gradle, dotNet, sourceFiles }: FileSignals,
 ) {
   const allDepsArray = getAllPackageNames(pkg);
-  const allDepsSet = new Set(allDepsArray);
-  let gemNames: string[] | undefined;
   const matched = new Set<Technology>();
 
   function possible(file: string) {
-    if (!names) return true;
-    const slash = file.search(/[\\/]/);
-    return names.has((slash < 0 ? file : file.slice(0, slash)).toLowerCase());
+    return !names || names.has(rootKey(file));
   }
 
-  function hasConfig(file: string) {
-    return possible(file) && existsSync(join(dir, file));
+  function match(index: Map<string, Technology[]>, keys: Iterable<string>) {
+    for (const key of keys) {
+      const rules = index.get(key);
+      if (rules) for (const tech of rules) matched.add(tech);
+    }
   }
-
-  for (const tech of SKILLS_MAP) {
-    let found = false;
-
-    if (tech.detect.packages) {
-      found = tech.detect.packages.some((p) => allDepsSet.has(p));
-    }
-
-    if (!found && tech.detect.packagePatterns) {
-      found = tech.detect.packagePatterns.some((pattern) =>
-        allDepsArray.some((p) => pattern.test(p)),
-      );
-    }
-
-    if (!found && tech.detect.configFiles) {
-      found = tech.detect.configFiles.some(hasConfig);
-    }
-
-    if (!found && tech.detect.fileExtensions) {
-      found = tech.detect.fileExtensions.some((ext) => extensions.has(ext.toLowerCase()));
-    }
-
-    if (!found && tech.detect.gems) {
-      if (gemNames === undefined) gemNames = possible("Gemfile") ? readGemfile(dir) : [];
-      found = tech.detect.gems.some((g) => gemNames!.includes(g));
-    }
-
-    if (found) matched.add(tech);
+  match(packageRules, allDepsArray);
+  match(extensionRules, extensions);
+  for (const { tech, patterns } of patternRules) {
+    if (!matched.has(tech) && patterns.some((p) => allDepsArray.some((name) => p.test(name))))
+      matched.add(tech);
   }
+  for (const name of names ?? configRules.keys()) {
+    const rules = configRules.get(name);
+    if (!rules) continue;
+    for (const { tech, file } of rules)
+      if (!matched.has(tech) && existsSync(join(dir, file))) matched.add(tech);
+  }
+  if (possible("Gemfile")) match(gemRules, readGemfile(dir));
 
   function checkContent(file: string, rules: ContentRule[]) {
     const content = manifest(dir, file);
