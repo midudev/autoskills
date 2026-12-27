@@ -149,7 +149,8 @@ function printSummary(
 function diagnose(log: Log, report: Report, audit: boolean, verbose = false, header = true) {
   if (audit) {
     for (const s of report.skills) {
-      const verified = s.managed && s.localHash && s.localHash === s.lockedHash;
+      // The report checks ownership and both v2 hashes, including the portable one.
+      const verified = s.status === "current" || s.status === "update";
       section(log, bold(s.name));
       paragraph(
         log,

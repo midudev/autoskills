@@ -344,10 +344,12 @@ describe("manager lifecycle", () => {
   it("rejects a mismatched portable hash before replacing a frozen skill", async () => {
     writeJson(tmp.path, "skills-lock.json", { version: 2, skills: {} });
     await run(["add", "astro", "-y", "-a", "universal"]);
+    match(await runCli(["audit"], tmp.path), /matches lock · current/);
     const bad = JSON.parse(readFileSync(lock(), "utf8"));
     bad.skills.astro.computedHash = "0".repeat(64);
     writeJson(tmp.path, "skills-lock.json", bad);
     strictEqual((await run(["check"], 1)).skills[0].status, "modified");
+    match(await runCli(["audit"], tmp.path), /unverified · modified/);
     rmSync(dir(), { recursive: true });
     strictEqual((await run(["install", "--frozen-lockfile"], 1)).failed, 1);
     ok(!existsSync(dir()));
