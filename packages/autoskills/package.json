@@ -42,7 +42,7 @@
     "sync:skills": "bun scripts/sync-skills.mjs"
   },
   "devDependencies": {
-    "@anthropic-ai/sdk": "1.23.0",
+    "@anthropic-ai/sdk": "1.25.0",
     "@types/node": "26.6.12",
     "marked": "18.4.2"
   },
