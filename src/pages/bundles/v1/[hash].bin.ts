@@ -1,9 +1,9 @@
 import type { APIRoute } from "astro";
 import { resolve } from "node:path";
 import { MIN_PACK_FILES, packBundle } from "../../../../packages/autoskills/bundles.ts";
-import { HASH } from "../../../../packages/autoskills/registry-files.ts";
+import { HASH } from "../../../../packages/autoskills/integrity.ts";
 import { skills } from "../../../../packages/autoskills/skills-registry/index.json";
-import type { RegistryEntry } from "../../../../packages/autoskills/installer.ts";
+import type { RegistryEntry } from "../../../../packages/autoskills/registry.ts";
 
 const registry = resolve("packages/autoskills/skills-registry");
 

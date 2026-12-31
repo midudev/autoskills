@@ -7,8 +7,14 @@ import {
   checkDrawer,
   type BundleChecks,
 } from "./integrity.ts";
-import { loadRegistry, securityCheckForEntry, type Registry } from "./installer.ts";
-import { scanInstalledSkills, type InstalledSkill } from "./inventory.ts";
+import { loadRegistry, securityCheckForEntry, type Registry } from "./registry.ts";
+import {
+  scanInstalledSkills,
+  summarizeSkill,
+  MAX_INSTRUCTION_BYTES,
+  type InstalledSkill,
+  type InventoryOptions,
+} from "./inventory.ts";
 import { recommend, type Intent } from "./recommendations.ts";
 import type { detectProjects } from "./lib.ts";
 
@@ -60,7 +66,9 @@ export function contextReport(inventory: InstalledSkill[]) {
 interface ReportOptions {
   deferCatalogScripts?: boolean;
   inventory?: InstalledSkill[];
-  includeFiles?: boolean;
+  includeFiles?: boolean | "all";
+  /** Skip display-only fields. Every mode verifies local hashes and review status. */
+  detail?: "full" | "plan" | "apply";
   projects?: ReturnType<typeof detectProjects>;
   lock?: ReturnType<typeof readLock>;
   checks?: BundleChecks;
@@ -72,7 +80,7 @@ function selectCandidates(
   registry: Registry,
   projectDir: string,
   intent: Intent | undefined,
-  { targets, projects, lock }: ReportOptions,
+  { targets, projects, lock, detail }: ReportOptions,
 ) {
   const all = Object.entries(registry.skills);
   let selected: Set<string> | undefined;
@@ -83,7 +91,10 @@ function selectCandidates(
     for (const [name, entry] of all)
       if (targets.has(name) || targets.has(entry.skillPath)) selected.add(name);
   }
-  const { items, workspaces } = recommend(projectDir, intent, projects, selected);
+  const { items, workspaces } = recommend(projectDir, intent, projects, {
+    targets: selected,
+    explain: detail !== "apply",
+  });
   if (targets === "recommended" || targets === "essential") {
     selected = new Set();
     for (const [name, item] of items)
@@ -93,12 +104,18 @@ function selectCandidates(
   return { entries, selected, items, workspaces };
 }
 
-export function projectReport(
-  projectDir: string,
+export function projectReport(projectDir: string, intent?: Intent, options?: ReportOptions) {
+  return projectSnapshot({ projectDir, homeDir: projectDir }, intent, options).report;
+}
+
+/** Build the catalog and inventory from one scan. Only the project affects diagnostics. */
+export function projectSnapshot(
+  { projectDir, homeDir }: InventoryOptions,
   intent?: Intent,
   {
     inventory,
-    includeFiles = true,
+    detail = "full",
+    includeFiles = detail === "full",
     deferCatalogScripts = false,
     projects,
     targets,
@@ -107,66 +124,58 @@ export function projectReport(
   }: ReportOptions = {},
 ) {
   const registry = loadRegistry();
-  if (!registry) throw new Error("Missing skills registry");
+  if (!registry) throw new Error("Missing or invalid skills registry");
   const hasSharedDirectory = checkDrawer(projectDir, ".agents");
   const { entries, selected, items, workspaces } = selectCandidates(registry, projectDir, intent, {
     targets,
     projects,
     lock,
+    detail,
   });
-  const local = inventory
-    ? inventory.filter(
-        (s) => s.scope === "project" && (!selected || selected.has(basename(s.path))),
-      )
-    : selected?.size === 0
-      ? []
-      : scanInstalledSkills(
-          { projectDir, homeDir: projectDir },
-          {
-            lock,
-            names: selected,
-            // Catalog candidates already get a full tree inspection below.
-            includeFiles:
-              includeFiles &&
-              ((name, managed) => !managed && !Object.hasOwn(registry.skills, name)),
-          },
-        ).skills;
-  const placements = new Map<string, InstalledSkill[]>();
-  for (const skill of local) {
-    const name = basename(skill.path);
-    const copies = placements.get(name);
-    if (copies) copies.push(skill);
-    else placements.set(name, [skill]);
-  }
+  const verified = inventory
+    ? undefined
+    : new Map<string, ReturnType<typeof summarizeSkill>["metadata"]>();
   const shared = join(projectDir, ".agents", "skills");
   const names =
     hasSharedDirectory && entries.length
       ? new Set(readdirSync(shared).map((name) => name.toLowerCase()))
       : null;
-  const context = contextReport(local);
-  const broken = local.filter((s) => s.broken).map((s) => s.path);
   const catalog = entries.map(([name, entry]) => {
     const suggestion = items.get(name);
     const record = lock?.skills[name];
     const managed = record?.sourceType === "autoskills-registry";
     const lockedHash = lockedBundleHash(lock, name);
     const verifyPortable = managed && lock?.version === 2 && !!record.bundleHash;
-    const copies = placements.get(name) ?? [];
     let bundle: ReturnType<typeof inspectBundle> = null;
     let problem = "";
-    let body = "";
+    let networkHints: string[] = [];
     try {
       if (names?.has(name.toLowerCase())) {
         const path = join(shared, name);
-        bundle = inspectBundle(path, verifyPortable, (text) => {
-          body = text;
-        });
+        const inspectInstructions = (data: Buffer) => {
+          // Audit the entire file. Inventory truncates by bytes before decoding,
+          // even when a multibyte character crosses the boundary.
+          const full = detail === "full" ? data.toString("utf8") : undefined;
+          if (full) networkHints = externalCommands(full);
+          if (!verified) return;
+          const text =
+            full !== undefined && data.length <= MAX_INSTRUCTION_BYTES
+              ? full
+              : data.toString("utf8", 0, MAX_INSTRUCTION_BYTES);
+          verified.set(name, summarizeSkill(text).metadata);
+        };
+        bundle = inspectBundle(
+          path,
+          verifyPortable,
+          detail === "full" || verified ? inspectInstructions : undefined,
+        );
         if (checks && bundle)
           checks.set(path, { hash: bundle.hash, portableHash: bundle.portableHash });
       }
     } catch (err) {
       problem = (err as Error).message;
-      body = "";
+      networkHints = [];
+      verified?.delete(name);
     }
     const status =
       problem && managed
@@ -174,7 +183,7 @@ export function projectReport(
         : record && (!managed || record.source !== entry.source)
           ? "external"
           : !managed
-            ? bundle || copies.some((s) => !s.broken)
+            ? bundle
               ? "external"
               : "available"
             : !bundle
@@ -186,7 +195,7 @@ export function projectReport(
                   ? "update"
                   : "current";
     const changedFiles =
-      bundle && status !== "current"
+      detail !== "apply" && bundle && status !== "current"
         ? [...new Set([...Object.keys(bundle.files), ...entry.files])]
             .filter((file) => bundle?.files[file] !== entry.sha256[file])
             .map((file) => ({
@@ -195,8 +204,6 @@ export function projectReport(
             }))
         : [];
     const security = securityCheckForEntry(name, entry);
-    const canonical = copies.find((s) => s.drawer === ".agents");
-    const allowedTools = canonical?.frontmatter["allowed-tools"];
     return {
       name,
       skill: entry.skillPath,
@@ -209,14 +216,17 @@ export function projectReport(
       lockedHash,
       registryHash: entry.bundleHash,
       localHash: bundle?.hash,
-      allowedTools,
-      networkHints: externalCommands(body),
+      allowedTools: undefined as string | undefined,
+      networkHints,
       previousHash: record?.previousHash,
       changedFiles,
       security,
-      scripts: deferCatalogScripts && status === "available" ? [] : scriptFiles(entry.files),
-      localScripts: scriptFiles(Object.keys(bundle?.files ?? {})),
-      agents: [...new Set(copies.filter((s) => !s.broken).map((s) => s.agent))],
+      scripts:
+        detail === "full" && !(deferCatalogScripts && status === "available")
+          ? scriptFiles(entry.files)
+          : [],
+      localScripts: detail === "full" && bundle ? scriptFiles(Object.keys(bundle.files)) : [],
+      agents: [] as string[],
       sources: suggestion?.sources ?? [],
       workspaces: suggestion?.workspaces ?? [],
       reasons: suggestion?.reasons ?? [],
@@ -225,6 +235,43 @@ export function projectReport(
     };
   });
   const byName = new Map(catalog.map((entry) => [entry.name, entry]));
+  const installed =
+    inventory ??
+    (selected?.size === 0
+      ? []
+      : scanInstalledSkills(
+          { projectDir, homeDir },
+          {
+            lock,
+            verified,
+            names: selected,
+            // Catalog candidates already get a full tree inspection above.
+            includeFiles:
+              includeFiles === "all" ||
+              (includeFiles &&
+                ((name, managed) => !managed && !Object.hasOwn(registry.skills, name))),
+          },
+        ).skills);
+  const local =
+    homeDir === projectDir && !inventory
+      ? installed
+      : installed.filter(
+          (s) => s.scope === "project" && (!selected || selected.has(basename(s.path))),
+        );
+  const context = contextReport(local);
+  const broken = local.filter((s) => s.broken).map((s) => s.path);
+  for (const copy of local) {
+    const item = byName.get(basename(copy.path));
+    if (!item) continue;
+    if (copy.drawer === ".agents") item.allowedTools = copy.frontmatter["allowed-tools"];
+    if (copy.broken) continue;
+    if (item.status === "available") {
+      item.status = "external";
+      // Its scripts were deferred while it still looked available.
+      if (deferCatalogScripts) item.scripts = scriptFiles(registry.skills[item.name].files);
+    }
+    if (!item.agents.includes(copy.agent)) item.agents.push(copy.agent);
+  }
   const recommended = [...items.keys()].flatMap((name) => byName.get(name) ?? []);
   const skills = catalog.filter((c) => c.status !== "available");
   const unknown = Object.entries(lock?.skills ?? {})
@@ -259,7 +306,7 @@ export function projectReport(
       agent: s.agent,
       scripts: scriptFiles(s.files),
     }));
-  return {
+  const report = {
     catalog,
     recommended,
     skills,
@@ -272,6 +319,7 @@ export function projectReport(
     unmanaged,
     context,
   };
+  return { report, installed };
 }
 export type Report = ReturnType<typeof projectReport>;
 export type Candidate = Report["catalog"][number];

@@ -1019,11 +1019,14 @@ plugins {
     ok(detected.some((t) => t.id === "aspnet-minimal-api"));
   });
 
-  it("detects ASP.NET Core from appsettings.json", () => {
+  it("keeps all matches for a shared config file in registry order", () => {
     writePackageJson(tmp.path);
     writeFile(tmp.path, "appsettings.json", "{}");
     const { detected } = detectTechnologies(tmp.path);
-    ok(detected.some((t) => t.id === "aspnetcore"));
+    deepStrictEqual(
+      detected.map((t) => t.id),
+      ["aspnetcore", "aspnet-minimal-api"],
+    );
   });
 
   it("skips bin and obj directories when scanning .NET projects", () => {

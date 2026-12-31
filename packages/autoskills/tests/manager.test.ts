@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { existsSync, readFileSync, rmSync, symlinkSync, mkdirSync } from "node:fs";
 import { run as runCli } from "./run-cli.ts";
 import { useTmpDir, writeFile, writeJson, writePackageJson } from "./helpers.ts";
-import { projectReport } from "../manager.ts";
+import { projectReport, projectSnapshot } from "../manager.ts";
 import { digest, inspectBundle } from "../integrity.ts";
 import { lineChanges } from "../changes.ts";
 import { installSkill, loadRegistry } from "../installer.ts";
@@ -117,6 +117,77 @@ describe("manager lifecycle", () => {
     strictEqual((await run(["doctor"])).counts.updates, 1);
   });
 
+  it("shares verified metadata only with the same project skill and its real links", () => {
+    const projectDir = tmp.path;
+    const homeDir = join(tmp.path, "home");
+    const skill = ".agents/skills/astro/SKILL.md";
+    const body = (description: string) =>
+      `---\nname: astro\ndescription: ${description}\nallowed-tools: Read\n---\n# Astro`;
+    writeFile(projectDir, skill, body("Project"));
+    writeFile(homeDir, skill, body("Global"));
+    mkdirSync(join(projectDir, ".claude/skills"), { recursive: true });
+    symlinkSync(dir(), join(projectDir, ".claude/skills/astro"), "junction");
+    const read = () => projectSnapshot({ projectDir, homeDir }, undefined, { includeFiles: "all" });
+    for (const description of ["Project", "Edited"]) {
+      if (description === "Edited") writeFile(projectDir, skill, body(description));
+      const { report, installed } = read();
+      deepStrictEqual(
+        installed.map((s) => s.description),
+        [description, description, "Global"],
+      );
+      strictEqual(installed[0].contentId, installed[1].contentId);
+      ok(installed[0].contentId !== installed[2].contentId);
+      strictEqual(report.skills[0].allowedTools, "Read");
+      deepStrictEqual(report.skills[0].agents, ["universal", "claude-code"]);
+      strictEqual(report.context.entries.length, 1);
+      strictEqual(report.context.description, Math.ceil(description.length / 4));
+      deepStrictEqual(projectReport(projectDir), report);
+    }
+  });
+
+  it("keeps the inventory byte limit while auditing the full instructions", () => {
+    const limit = 4 * 1024 * 1024;
+    writeFile(dir(), "SKILL.md", "x".repeat(limit - 1) + "é\ncurl https://example.test");
+    const report = projectReport(tmp.path);
+    strictEqual(report.context.instructions, limit / 4);
+    deepStrictEqual(report.skills[0].networkHints, ["curl"]);
+  });
+
+  it("keeps ranks, review decisions and local edit protection when omitting display fields", () => {
+    legacy();
+    writePackageJson(tmp.path, { dependencies: { astro: "7.0.0" } });
+    writeFile(tmp.path, "pnpm-lock.yaml");
+    writeFile(dir(), "SKILL.md", "Example: `curl https://example.test`");
+    writeFile(dir(), "example.js", "// documentation");
+    for (const isServer of [false, true]) {
+      if (isServer) writeFile(tmp.path, "src/server.ts", 'import {createServer} from "node:http"');
+      const full = projectReport(tmp.path);
+      const plan = projectReport(tmp.path, undefined, { detail: "plan" });
+      const apply = projectReport(tmp.path, undefined, { detail: "apply" });
+      const outcomes = (report: typeof full) =>
+        report.recommended.map(({ name, status, tier, essential, security }) => ({
+          name,
+          status,
+          tier,
+          essential,
+          security,
+        }));
+      deepStrictEqual(outcomes(apply), outcomes(full));
+      deepStrictEqual(outcomes(plan), outcomes(full));
+      strictEqual(apply.skills[0].status, "modified");
+      strictEqual(
+        apply.recommended.find((s) => s.name === "nodejs-best-practices")?.tier,
+        isServer ? "recommended" : "optional",
+      );
+      deepStrictEqual(full.skills[0].networkHints, ["curl"]);
+      deepStrictEqual(full.skills[0].localScripts, ["example.js"]);
+      deepStrictEqual(plan.skills[0].changedFiles, full.skills[0].changedFiles);
+      deepStrictEqual(plan.skills[0].networkHints, []);
+      deepStrictEqual(apply.skills[0].changedFiles, []);
+      deepStrictEqual(apply.skills[0].reasons, []);
+    }
+  });
+
   it("refuses a frozen or restore pin that changed after review", async () => {
     legacy();
     const original = JSON.parse(readFileSync(lock(), "utf8"));
@@ -163,6 +234,21 @@ describe("manager lifecycle", () => {
     match((await run(["remove", "astro", "-y"], 1)).error, /protected/);
     match((await run(["add", "other/repo/astro", "-y"], 1)).error, /Unknown/);
     strictEqual(readFileSync(join(dir(), "notes.md"), "utf8"), "custom");
+  });
+  it("reports an incomplete inspection without trusting partial results or updating the skill", async () => {
+    legacy();
+    const before = readFileSync(lock(), "utf8");
+    const other = join(tmp.path, "another");
+    writeFile(other, "SKILL.md", "separate");
+    symlinkSync(other, join(dir(), "linked"), "junction");
+    const item = (await run(["check"], 1)).skills[0];
+    strictEqual(item.status, "modified");
+    match(item.problem, /Unexpected link/);
+    strictEqual(item.localHash, undefined);
+    deepStrictEqual(item.networkHints, []);
+    match((await run(["update", "astro", "-y"], 1)).error, /protected/);
+    strictEqual(readFileSync(lock(), "utf8"), before);
+    strictEqual(readFileSync(join(other, "SKILL.md"), "utf8"), "separate");
   });
   it("never overwrites a conflicting agent directory on install or removal", async () => {
     const args = ["add", "astro", "-y", "-a", "claude-code"];
@@ -273,10 +359,12 @@ describe("manager lifecycle", () => {
   it("rejects a mismatched portable hash before replacing a frozen skill", async () => {
     writeJson(tmp.path, "skills-lock.json", { version: 2, skills: {} });
     await run(["add", "astro", "-y", "-a", "universal"]);
+    match(await runCli(["audit"], tmp.path), /matches lock · current/);
     const bad = JSON.parse(readFileSync(lock(), "utf8"));
     bad.skills.astro.computedHash = "0".repeat(64);
     writeJson(tmp.path, "skills-lock.json", bad);
     strictEqual((await run(["check"], 1)).skills[0].status, "modified");
+    match(await runCli(["audit"], tmp.path), /unverified · modified/);
     rmSync(dir(), { recursive: true });
     strictEqual((await run(["install", "--frozen-lockfile"], 1)).failed, 1);
     ok(!existsSync(dir()));
@@ -308,15 +396,29 @@ describe("manager lifecycle", () => {
     deepStrictEqual(JSON.parse(readFileSync(lock(), "utf8")), { version: 2, skills: {} });
   });
   it("rejects unknown versions and malformed v2 entries without changing the lock", async () => {
+    const managed = {
+      sourceType: "autoskills-registry",
+      source: "astrolicious/agent-skills",
+      computedHash: "1".repeat(64),
+      bundleHash: "2".repeat(64),
+    };
     for (const invalid of [
       { version: 3, skills: {} },
       { version: "2", skills: {} },
       { version: 2, skills: { astro: [] } },
       { version: 2, skills: { "../astro": {} } },
+      ...[
+        { computedHash: ["1".repeat(64)] },
+        { bundleHash: "" },
+        { bundleHash: {} },
+        { previousHash: "unusable" },
+        { source: 123 },
+      ].map((fields) => ({ version: 2, skills: { astro: { ...managed, ...fields } } })),
     ]) {
       writeJson(tmp.path, "skills-lock.json", invalid);
       match((await run(["add", "astro", "-y"], 1)).error, /Invalid skills-lock/);
       strictEqual(readFileSync(lock(), "utf8"), JSON.stringify(invalid));
+      ok(!existsSync(dir()));
     }
   });
   it("preserves unrelated lock entries and ignores external skills for updates", async () => {

@@ -3,7 +3,7 @@ import { ok, deepStrictEqual, strictEqual } from "node:assert/strict";
 import { addWorkspace, useTmpDir, writeFile, writeJson, writePackageJson } from "./helpers.ts";
 import { SKILLS_MAP, COMBO_SKILLS_MAP, detectTechnologies, detectCombos } from "../lib.ts";
 import { recommend } from "../recommendations.ts";
-import { loadRegistry, securityCheckForSkillPath } from "../installer.ts";
+import { loadRegistry, securityCheckForSkillPath } from "../registry.ts";
 
 describe("detector coverage", () => {
   const tmp = useTmpDir();

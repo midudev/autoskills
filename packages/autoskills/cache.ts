@@ -13,8 +13,8 @@ import {
 } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { isInside, readRegularFile } from "./files.ts";
-import { inspectBundle } from "./integrity.ts";
-import { HASH, assertSkillName, checkedPaths, verifyBundleHash } from "./registry-files.ts";
+import { HASH, inspectBundle } from "./integrity.ts";
+import { assertSkillName, checkedPaths, verifyBundleHash } from "./registry-files.ts";
 import { MAX_PACK_BYTES, unpackBundle } from "./bundles.ts";
 
 export function getAutoskillsCacheDir() {

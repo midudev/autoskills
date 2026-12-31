@@ -3,13 +3,9 @@ import { readRegularFile } from "./files.ts";
 import { join, relative } from "node:path";
 import { collectSkills, detectProjects, packageSection, parseSkillPath } from "./lib.ts";
 
-export const intents = {
-  performance: /perf|react-best-practices|next-cache|vite$|gsap-utils/,
-  accessibility: /accessibility|frontend-design/,
-  testing: /test|playwright|vitest|xunit|nunit|tunit/,
-  security: /security|defensive|twoFactor|emailAndPassword/,
-  migration: /migration|migrate|upgrade|adoption|refactor-module/,
-};
+import { intents, type Intent } from "./intents.ts";
+export { intents, type Intent } from "./intents.ts";
+
 // Pick the general-purpose guide explicitly where registry order is historical.
 const primary: Record<string, string | null> = {
   vue: "vue",
@@ -23,7 +19,6 @@ const primary: Record<string, string | null> = {
   numpy: null,
   "aspnet-minimal-api": null,
 };
-export type Intent = keyof typeof intents;
 export type Tier = "recommended" | "optional" | "specialized";
 export interface Suggestion {
   name: string;
@@ -67,7 +62,7 @@ export function recommend(
   projectDir: string,
   intent?: Intent,
   projects = detectProjects(projectDir),
-  targets?: ReadonlySet<string>,
+  { targets, explain = true }: { targets?: ReadonlySet<string>; explain?: boolean } = {},
 ) {
   const items = new Map<string, Suggestion>();
   const workspaces = projects.map((project) => {
@@ -133,7 +128,7 @@ export function recommend(
       if (name === "next-cache-components-adoption" && major("next") < 16 && intent !== "migration")
         continue;
       const tech = detected.find((t) => t.skills.includes(c.skill));
-      const dep = tech?.detect.packages?.find((name) => deps.has(name));
+      const dep = explain ? tech?.detect.packages?.find((name) => deps.has(name)) : undefined;
       if (dep) pending.add(dep);
       selected.push({ c, name, tech, dep });
     }
@@ -143,11 +138,11 @@ export function recommend(
     const { imports, server } = sourceHints(
       project.sourceFiles,
       pending,
-      !backend && selected.some(({ tech }) => tech?.id === "node"),
+      !backend && (explain || !intent) && selected.some(({ tech }) => tech?.id === "node"),
     );
     const configs = new Map<string, string | undefined>();
     for (const { c, name, tech, dep } of selected) {
-      if (tech?.detect.configFiles && !dep && !configs.has(tech.id)) {
+      if (explain && tech?.detect.configFiles && !dep && !configs.has(tech.id)) {
         configs.set(
           tech.id,
           tech.detect.configFiles.find((f) => existsSync(join(dir, f))),
@@ -183,11 +178,13 @@ export function recommend(
               (name === "seo" && detected.some((t) => ["astro", "nextjs", "nuxt"].includes(t.id)))
             ? "recommended"
             : "optional";
-      const reason = weakNode
-        ? "Node tooling only"
-        : dep
-          ? dep + " " + deps.get(dep) + (directImport ? " · imported" : "")
-          : ((tech && configs.get(tech.id)) ?? c.sources.join(" + "));
+      const reason = !explain
+        ? ""
+        : weakNode
+          ? "Node tooling only"
+          : dep
+            ? dep + " " + deps.get(dep) + (directImport ? " · imported" : "")
+            : ((tech && configs.get(tech.id)) ?? c.sources.join(" + "));
       const prev = items.get(name);
       // Projects are visited once. Several recommendations can share this name.
       const paths = prev?.workspaces ?? [];
@@ -199,7 +196,7 @@ export function recommend(
         essential: essential || !!prev?.essential || !!intent,
         sources: [...new Set([...(prev?.sources ?? []), ...c.sources])],
         workspaces: paths,
-        reasons: [...new Set([...(prev?.reasons ?? []), reason])],
+        reasons: explain ? [...new Set([...(prev?.reasons ?? []), reason])] : [],
       });
     }
     return {

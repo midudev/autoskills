@@ -4,31 +4,31 @@ import {
   mkdirSync,
   lstatSync,
   renameSync,
-  readlinkSync,
   readdirSync,
   rmSync,
   symlinkSync,
 } from "node:fs";
 
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative } from "node:path";
+import { pointsToSkill } from "./files.ts";
 
-import { packageDir, VERSION } from "./package-info.ts";
-import { readRegularFile } from "./files.ts";
+import { VERSION } from "./package-info.ts";
+import {
+  getRegistryDir,
+  loadRegistry,
+  securityCheckForEntry,
+  type InstallSecurityCheck,
+  type RegistryEntry,
+} from "./registry.ts";
+export * from "./registry.ts";
 
 import { checkDrawer, inspectBundle, lockedBundleHash, type BundleChecks } from "./integrity.ts";
 import { backUp, ProjectEdits } from "./project-edits.ts";
-import { parseSkillPath } from "./lib.ts";
-import {
-  checkEntry,
-  manifestFiles,
-  readRegistryFiles,
-  verifyBundleHash,
-} from "./registry-files.ts";
+import { AGENT_FOLDER_ENTRIES, parseSkillPath, type SkillEntry } from "./lib.ts";
+import { manifestFiles, readRegistryFiles, verifyBundleHash } from "./registry-files.ts";
 import { cacheBundle, cachedBundle, readCachedPack, savePack, writeBundle } from "./cache.ts";
 export { cachedBundle, getAutoskillsCacheDir, clearAutoskillsCache } from "./cache.ts";
 import { downloadFiles } from "./downloads.ts";
-import type { SkillEntry } from "./lib.ts";
-import { AGENT_FOLDER_MAP } from "./skills-map.ts";
 import {
   log,
   write,
@@ -46,84 +46,6 @@ import {
 
 const DEFAULT_REGISTRY_RAW_BASE_URL_PREFIX = "https://raw.githubusercontent.com/midudev/autoskills";
 
-export interface RegistryEntry {
-  source: string;
-  skillPath: string;
-  commitSha: string;
-  files: string[];
-  sha256: Record<string, string>;
-  bundleHash: string;
-  review: {
-    status: "approved" | "flagged" | "pending";
-    flags: string[];
-    summary: string;
-    model: string;
-    promptVersion: string;
-    reviewedAt: string;
-  };
-  securityCheck?: {
-    status: "ok" | "info" | "warning" | "pending";
-    findings: string[];
-    summary: string;
-    checkedAt: string;
-  };
-}
-
-export interface Registry {
-  version: number;
-  generatedAt: string;
-  reviewer: { model: string; promptVersion: string };
-  skills: Record<string, RegistryEntry>;
-}
-
-let _cachedRegistry: Registry | null | undefined;
-let _cachedRegistryDir: string | null = null;
-
-export function getRegistryDir(): string {
-  return _cachedRegistryDir ?? join(packageDir, "skills-registry");
-}
-
-export function loadRegistry(): Registry | null {
-  if (_cachedRegistry !== undefined) return _cachedRegistry;
-  const manifestPath = join(getRegistryDir(), "index.json");
-  try {
-    const body = JSON.parse(
-      readRegularFile(manifestPath, 32 * 1024 * 1024).toString("utf8"),
-    ) as Registry;
-    if (!body?.skills || typeof body.skills !== "object" || Array.isArray(body.skills))
-      throw new Error("Invalid registry");
-    for (const [name, entry] of Object.entries(body.skills)) checkEntry(name, entry);
-    _cachedRegistry = body;
-    return body;
-  } catch {
-    _cachedRegistry = null;
-    return null;
-  }
-}
-
-/** @internal — exported for testing only */
-export function _setRegistryDir(dir: string | null): void {
-  _cachedRegistryDir = dir;
-  _cachedRegistry = undefined;
-}
-
-// ── Integrity ────────────────────────────────────────────────
-
-export function verifyRegistryEntry(
-  skillName: string,
-  entry: RegistryEntry,
-  registryDir: string = getRegistryDir(),
-): { ok: boolean; reason?: string } {
-  try {
-    const files = manifestFiles(skillName, entry);
-    readRegistryFiles(join(registryDir, skillName), files);
-    verifyBundleHash(files, entry.bundleHash);
-    return { ok: true };
-  } catch (error) {
-    return { ok: false, reason: (error as Error).message };
-  }
-}
-
 // ── Install ──────────────────────────────────────────────────
 
 export interface InstallResult {
@@ -133,13 +55,6 @@ export interface InstallResult {
   exitCode: number | null;
   command: string;
   securityCheck?: InstallSecurityCheck;
-}
-
-export interface InstallSecurityCheck {
-  name: string;
-  status: "ok" | "info" | "warning" | "pending";
-  summary: string;
-  findings: string[];
 }
 
 interface InstallOptions {
@@ -177,78 +92,6 @@ function getRegistryRawBaseUrls(opts: InstallOptions): string[] {
 
 function getInstallRegistryDir(opts: InstallOptions): string {
   return opts.registryDir || getRegistryDir();
-}
-
-function stringList(value: unknown) {
-  return Array.isArray(value) && value.every((item) => typeof item === "string");
-}
-
-export function securityCheckForEntry(
-  skillName: string,
-  entry: RegistryEntry,
-): InstallSecurityCheck {
-  if (
-    !entry.review ||
-    !["approved", "flagged"].includes(entry.review.status) ||
-    !stringList(entry.review.flags) ||
-    typeof entry.review.summary !== "string" ||
-    typeof entry.review.model !== "string" ||
-    !entry.review.model.trim() ||
-    (entry.securityCheck &&
-      (!["ok", "info", "warning", "pending"].includes(entry.securityCheck.status) ||
-        typeof entry.securityCheck.summary !== "string" ||
-        !stringList(entry.securityCheck.findings))) ||
-    entry.review.model === "none" ||
-    entry.review.summary?.includes("review skipped")
-  ) {
-    return {
-      name: skillName,
-      status: "pending",
-      summary: "AI review pending. Integrity checks still apply.",
-      findings: [],
-    };
-  }
-  // Older approved reviews can include notes. Only a flagged review
-  // contradicts an explicit "ok" from the second pass.
-  if (entry.securityCheck?.status === "ok" && entry.review.status === "flagged") {
-    return {
-      name: skillName,
-      status: "warning",
-      summary: entry.review.summary,
-      findings: [...new Set([...entry.review.flags, ...entry.securityCheck.findings])],
-    };
-  }
-  if (entry.securityCheck) {
-    return {
-      name: skillName,
-      status: entry.securityCheck.status,
-      summary: entry.securityCheck.summary,
-      findings: entry.securityCheck.findings,
-    };
-  }
-
-  return {
-    name: skillName,
-    status: entry.review.status === "flagged" ? "warning" : "ok",
-    summary:
-      entry.review?.summary ||
-      (entry.review?.status === "flagged"
-        ? "The sync review found issues that should be checked."
-        : "The sync review did not find security issues."),
-    findings: entry.review?.flags || [],
-  };
-}
-
-export function securityCheckForSkillPath(skillPath: string): InstallSecurityCheck | null {
-  const { skillName } = parseSkillPath(skillPath);
-  if (!skillName) return null;
-
-  const registry = loadRegistry();
-  const entry =
-    registry && Object.hasOwn(registry.skills, skillName) ? registry.skills[skillName] : null;
-  if (!entry || entry.skillPath !== skillPath) return null;
-
-  return securityCheckForEntry(skillName, entry);
 }
 
 export async function resolveBundle(name: string, entry: RegistryEntry, opts: InstallOptions = {}) {
@@ -311,10 +154,28 @@ function copyDir(src: string, dest: string): void {
 }
 
 export function agentFolderFor(agent: string): string | null {
-  for (const [folder, name] of Object.entries(AGENT_FOLDER_MAP)) {
+  for (const [folder, name] of AGENT_FOLDER_ENTRIES) {
     if (name === agent) return folder;
   }
   return null;
+}
+
+// Discover optional agent directories at most once per batch. Requested
+// destinations always go through preflight, even when they don't exist yet.
+function agentTargets(projectDir: string, agents: string[]) {
+  const all = AGENT_FOLDER_ENTRIES.map(([folder, agent]) => ({
+    folder,
+    requested: agents.includes(agent),
+  }));
+  const selected = all.filter((target) => target.requested);
+  let existing: typeof all | undefined;
+  return (managed: boolean) => {
+    if (!managed) return selected;
+    return (existing ??= all.filter(
+      ({ folder, requested }) =>
+        requested || lstatSync(join(projectDir, folder, "skills"), { throwIfNoEntry: false }),
+    ));
+  };
 }
 
 // Keep downloaded buffers out of the closure retained until the batch commits.
@@ -343,7 +204,7 @@ export async function installSkill(
   opts: InstallOptions = {},
 ): Promise<InstallResult> {
   const batch = new ProjectEdits(opts.projectDir || process.cwd());
-  const result = await prepareSkill(batch, skillPath, agents, opts);
+  const result = await prepareSkill(batch, skillPath, agentTargets(batch.dir, agents), opts);
   const error = batch.commit().get(parseSkillPath(skillPath).skillName);
   return error ? installFailure(result.command, error) : result;
 }
@@ -351,7 +212,7 @@ export async function installSkill(
 async function prepareSkill(
   batch: ProjectEdits,
   skillPath: string,
-  agents: string[],
+  targets: ReturnType<typeof agentTargets>,
   opts: InstallOptions,
 ): Promise<InstallResult> {
   const projectDir = batch.dir;
@@ -360,14 +221,9 @@ async function prepareSkill(
 
   const { skillName } = parseSkillPath(skillPath);
   if (!skillName) return fail(`invalid skill path: ${skillPath}`);
-  opts.onTrace?.(`resolving ${skillPath}`);
 
   const registry = loadRegistry();
-  if (!registry) {
-    return fail(
-      `skills-registry index not found. Run 'bun run sync:skills' in the autoskills package.`,
-    );
-  }
+  if (!registry) return fail("Missing or invalid skills registry");
 
   const entry = Object.hasOwn(registry.skills, skillName) ? registry.skills[skillName] : null;
   if (!entry || entry.skillPath !== skillPath)
@@ -382,6 +238,7 @@ async function prepareSkill(
     securityCheck,
   });
   try {
+    opts.onTrace?.(`resolving ${skillPath}`);
     const files = manifestFiles(skillName, entry);
     verifyBundleHash(files, entry.bundleHash);
     const canonicalDir = join(projectDir, ".agents", "skills", skillName);
@@ -389,10 +246,10 @@ async function prepareSkill(
     const lock = batch.lock;
     const old = lock?.skills[skillName];
     const oldHash = lockedBundleHash(lock, skillName);
-    const checked = opts.frozen ? opts.checks?.get(canonicalDir) : undefined;
-    const current = checked ?? inspectBundle(canonicalDir, lock?.version === 2);
     if (old && (old.sourceType !== "autoskills-registry" || old.source !== entry.source))
       throw new Error("Different source. Existing skill protected.");
+    const checked = opts.frozen ? opts.checks?.get(canonicalDir) : undefined;
+    const current = checked ?? inspectBundle(canonicalDir, lock?.version === 2);
     if (
       current &&
       (current.hash !== (oldHash ?? entry.bundleHash) ||
@@ -407,6 +264,25 @@ async function prepareSkill(
       target === entry.bundleHash ? securityCheckForEntry(skillName, entry) : undefined;
     opts.onTrace?.("target bundle: " + target);
     const replace = current?.hash !== target;
+    const v2 = lock?.version === 2;
+    const writeLock = !opts.frozen && (oldHash !== target || (v2 && !old?.bundleHash));
+    // Reject occupied agent destinations before fetching or filling the cache.
+    const links: { folder: string; path: string; existing: boolean }[] = [];
+    for (const { folder, requested: selected } of targets(!!old)) {
+      const requested = selected && !(opts.keepAgents && old && current);
+      const path = join(projectDir, folder, "skills", skillName);
+      const stat = lstatSync(path, { throwIfNoEntry: false });
+      if (!requested && !stat) continue;
+      checkDrawer(projectDir, folder);
+      if (stat?.isSymbolicLink() && pointsToSkill(path, canonicalDir)) continue;
+      if (stat && (!old || !stat.isDirectory() || inspectBundle(path)?.hash !== oldHash)) {
+        if (requested) throw new Error("Existing agent skill protected: " + path);
+        continue;
+      }
+      links.push({ folder, path, existing: !!stat });
+    }
+
+    if (!replace && !links.length && !writeLock) return done();
     let source: string | Map<string, Buffer> = canonicalDir;
     if (replace) {
       source =
@@ -418,32 +294,6 @@ async function prepareSkill(
           "Locked version unavailable. Use the matching autoskills version or restore its cache.",
         );
     }
-
-    checkDrawer(projectDir, ".agents");
-    const v2 = lock?.version === 2;
-    const writeLock = !opts.frozen && (oldHash !== target || (v2 && !old?.bundleHash));
-    const links: { folder: string; path: string; existing: boolean }[] = [];
-    for (const [folder, agent] of Object.entries(AGENT_FOLDER_MAP)) {
-      const requested = agents.includes(agent) && !(opts.keepAgents && old && current);
-      const path = join(projectDir, folder, "skills", skillName);
-      if (!requested && !old) continue;
-      const stat = lstatSync(path, { throwIfNoEntry: false });
-      if (!requested && !stat) continue;
-      checkDrawer(projectDir, folder);
-      if (
-        stat?.isSymbolicLink() &&
-        resolve(dirname(path), readlinkSync(path)) === resolve(canonicalDir)
-      )
-        continue;
-      if (stat && (!old || !stat.isDirectory() || inspectBundle(path)?.hash !== oldHash)) {
-        if (requested) throw new Error("Existing agent skill protected: " + path);
-        continue;
-      }
-      links.push({ folder, path, existing: !!stat });
-    }
-
-    if (!replace && !links.length && !writeLock) return done();
-    if (current && replace) rememberBundle(skillName, current.hash, canonicalDir);
     batch.stage(
       skillName,
       (temp, undo) => {
@@ -461,7 +311,11 @@ async function prepareSkill(
         if (inspectBundle(canonicalDir)?.hash !== current?.hash)
           throw new Error("Skill changed during installation");
         if (replace) {
-          if (current) backUp(canonicalDir, join(temp, "old"), undo);
+          if (current) {
+            const original = join(temp, "old");
+            backUp(canonicalDir, original, undo);
+            rememberBundle(skillName, current.hash, original);
+          }
           renameSync(staged, canonicalDir);
           undo.push(() => undoPublishedDirectory(canonicalDir, target));
         }
@@ -478,7 +332,7 @@ async function prepareSkill(
             undo.push(() => {
               checkDrawer(projectDir, folder);
               if (!lstatSync(path, { throwIfNoEntry: false })) return;
-              if (resolve(dirname(path), readlinkSync(path)) !== resolve(canonicalDir))
+              if (!pointsToSkill(path, canonicalDir))
                 throw new Error("Local changes protected: " + path);
               rmSync(path);
             });
@@ -581,6 +435,7 @@ async function installBatch(
   onProgress?: () => void,
 ): Promise<InstallAllResult> {
   const batch = new ProjectEdits(opts.projectDir || process.cwd());
+  const targets = agentTargets(batch.dir, agents);
   const sorted = sortByRepo(skills);
   const prepared: { skill: string; result: InstallResult }[] = [];
   const jobs = sorted.values();
@@ -593,14 +448,27 @@ async function installBatch(
   async function worker() {
     for (const { skill } of jobs) {
       if (opts.verbose) log(cyan("   ◆ " + terminalText(skill)));
-      const result = await prepareSkill(batch, skill, agents, options);
+      const result = await prepareSkill(batch, skill, targets, options);
       prepared.push({ skill, result });
       onProgress?.();
     }
   }
   // Serialize verbose traces. Quiet and interactive installs share six workers.
   const count = Math.min(opts.verbose ? 1 : 6, sorted.length);
-  await Promise.all(Array.from({ length: count }, worker));
+  // Ctrl+C can arrive after one worker staged files while others still wait
+  // for the network. Only discard private stages, never an in-flight backup.
+  const discard = () => batch.discard();
+  process.once("exit", discard);
+  try {
+    const workers = await Promise.allSettled(Array.from({ length: count }, worker));
+    const failed = workers.find((result) => result.status === "rejected");
+    if (failed) {
+      discard();
+      throw failed.reason;
+    }
+  } finally {
+    process.off("exit", discard);
+  }
 
   const failures = batch.commit();
   const errors: InstallAllResult["errors"] = [];

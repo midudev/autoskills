@@ -6,13 +6,13 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { createHash } from "node:crypto";
 import { join } from "node:path";
 
 import {
@@ -25,7 +25,9 @@ import {
   _setRegistryDir,
 } from "../installer.ts";
 import type { RegistryEntry } from "../installer.ts";
+import { readRegistryManifest } from "../registry.ts";
 import { useTmpDir, writeFile, writeJson } from "./helpers.ts";
+import { buildRegistry, sha256 } from "./registry-fixture.ts";
 import { MIN_PACK_FILES, packBundle, unpackBundle } from "../bundles.ts";
 import { manifestFiles, registryPath } from "../registry-files.ts";
 import { clearAutoskillsCache, readCachedPack } from "../cache.ts";
@@ -36,67 +38,6 @@ import { gzipSync } from "node:zlib";
 const PACKAGE_VERSION = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf-8"),
 ).version as string;
-
-function sha256(buf: string | Buffer): string {
-  return createHash("sha256").update(buf).digest("hex");
-}
-
-function bundleHashOf(entry: { files: string[]; sha256: Record<string, string> }): string {
-  return sha256(
-    entry.files
-      .map((f) => `${f}:${entry.sha256[f]}`)
-      .sort()
-      .join("\n"),
-  );
-}
-
-interface FakeSkill {
-  name: string;
-  source: string;
-  files: Record<string, string>;
-  review?: RegistryEntry["review"];
-  securityCheck?: RegistryEntry["securityCheck"];
-}
-
-function buildRegistry(dir: string, skills: FakeSkill[]): void {
-  mkdirSync(dir, { recursive: true });
-  const manifest: Record<string, unknown> = {
-    version: 1,
-    generatedAt: new Date().toISOString(),
-    reviewer: { model: "test-model", promptVersion: "1.0.0" },
-    skills: {} as Record<string, RegistryEntry>,
-  };
-  for (const skill of skills) {
-    const shaMap: Record<string, string> = {};
-    for (const [rel, content] of Object.entries(skill.files)) {
-      const p = join(dir, skill.name, rel);
-      mkdirSync(join(dir, skill.name, rel.split("/").slice(0, -1).join("/") || "."), {
-        recursive: true,
-      });
-      writeFileSync(p, content);
-      shaMap[rel] = sha256(content);
-    }
-    const entry: RegistryEntry = {
-      source: skill.source,
-      skillPath: `${skill.source}/${skill.name}`,
-      commitSha: "deadbeef",
-      files: Object.keys(skill.files).sort(),
-      sha256: shaMap,
-      bundleHash: bundleHashOf({ files: Object.keys(skill.files).sort(), sha256: shaMap }),
-      review: skill.review || {
-        status: "approved",
-        flags: [],
-        summary: "test",
-        model: "test-model",
-        promptVersion: "1.0.0",
-        reviewedAt: new Date().toISOString(),
-      },
-      securityCheck: skill.securityCheck,
-    };
-    (manifest.skills as Record<string, RegistryEntry>)[skill.name] = entry;
-  }
-  writeFileSync(join(dir, "index.json"), JSON.stringify(manifest, null, 2));
-}
 
 function fetchFromRegistry(regDir: string): typeof fetch {
   return (async (url: string | URL | Request) => {
@@ -137,25 +78,43 @@ describe("agentFolderFor", () => {
 describe("verifyRegistryEntry", () => {
   const tmp = useTmpDir();
 
+  it("validates catalog metadata before using it in reports or recording a commit", () => {
+    const registry = buildRegistry(tmp.path, [
+      { name: "test", source: "owner/repo", files: { "SKILL.md": "# Test" } },
+    ]);
+    const read = () => readRegistryManifest(join(tmp.path, "index.json"));
+    equal(read().skills.test.commitSha, registry.skills.test.commitSha);
+    for (const fields of [
+      { commitSha: 42 },
+      { commitSha: "invalid" },
+      { files: [null] },
+      { sha256: [] },
+    ]) {
+      writeJson(tmp.path, "index.json", {
+        ...registry,
+        skills: { test: { ...registry.skills.test, ...fields } },
+      });
+      throws(read, /Invalid registry metadata/);
+    }
+    writeJson(tmp.path, "index.json", { ...registry, version: 99 });
+    throws(read, /Invalid registry/);
+  });
+
   it("returns ok when hashes match", () => {
     const regDir = join(tmp.path, "registry");
-    buildRegistry(regDir, [
+    const manifest = buildRegistry(regDir, [
       { name: "my-skill", source: "owner/repo", files: { "SKILL.md": "# hi" } },
     ]);
-    _setRegistryDir(regDir);
-    const manifest = JSON.parse(readFileSync(join(regDir, "index.json"), "utf-8"));
     const verdict = verifyRegistryEntry("my-skill", manifest.skills["my-skill"], regDir);
     ok(verdict.ok);
   });
 
   it("detects tampered file via hash mismatch", () => {
     const regDir = join(tmp.path, "registry");
-    buildRegistry(regDir, [
+    const manifest = buildRegistry(regDir, [
       { name: "my-skill", source: "owner/repo", files: { "SKILL.md": "# hi" } },
     ]);
     writeFileSync(join(regDir, "my-skill", "SKILL.md"), "# tampered");
-    _setRegistryDir(regDir);
-    const manifest = JSON.parse(readFileSync(join(regDir, "index.json"), "utf-8"));
     const verdict = verifyRegistryEntry("my-skill", manifest.skills["my-skill"], regDir);
     ok(!verdict.ok);
     ok(verdict.reason?.includes("hash mismatch"));
@@ -163,11 +122,9 @@ describe("verifyRegistryEntry", () => {
 
   it("detects missing file listed in manifest", () => {
     const regDir = join(tmp.path, "registry");
-    buildRegistry(regDir, [
+    const manifest = buildRegistry(regDir, [
       { name: "my-skill", source: "owner/repo", files: { "SKILL.md": "# hi" } },
     ]);
-    _setRegistryDir(regDir);
-    const manifest = JSON.parse(readFileSync(join(regDir, "index.json"), "utf-8"));
     const entry = manifest.skills["my-skill"];
     entry.files.unshift("references/MISSING.md");
     entry.sha256["references/MISSING.md"] = "0".repeat(64);
@@ -177,7 +134,7 @@ describe("verifyRegistryEntry", () => {
   });
 });
 
-describe("verified bundles", () => {
+function useInstallSandbox() {
   const tmp = useTmpDir();
   const env = process.env;
   const cache = () => join(tmp.path, "cache");
@@ -190,18 +147,30 @@ describe("verified bundles", () => {
     _setRegistryDir(null);
   });
 
+  return { tmp, cache };
+}
+
+describe("verified bundles", () => {
+  const { tmp, cache } = useInstallSandbox();
+
   function fixture(fileCount = 9) {
     const registry = join(tmp.path, "registry");
     const projectDir = join(tmp.path, "project");
     const registryDir = join(tmp.path, "manifest-only");
     const files: Record<string, string> = { "SKILL.md": "# Hello\r\n" };
     for (let i = 0; i < fileCount - 1; i++) files["notes/" + i + ".md"] = "page " + i;
-    buildRegistry(registry, [{ name: "test", source: "owner/repo", files }]);
+    const { skills } = buildRegistry(registry, [{ name: "test", source: "owner/repo", files }]);
     _setRegistryDir(registry);
-    const entry: RegistryEntry = JSON.parse(readFileSync(join(registry, "index.json"), "utf8"))
-      .skills.test;
-    const packed = packBundle(registry, "test", entry);
-    return { entry, registry, projectDir, registryDir, packed };
+    const entry = skills.test;
+    return {
+      entry,
+      registry,
+      projectDir,
+      registryDir,
+      get packed() {
+        return packBundle(registry, "test", entry);
+      },
+    };
   }
 
   it("uses a single request even for the smallest multi-file skill", async () => {
@@ -260,7 +229,7 @@ describe("verified bundles", () => {
   });
 
   it("keeps historical notes and never treats incomplete or contradictory reviews as safe", () => {
-    const { entry } = fixture();
+    const { entry } = fixture(1);
     const review = { ...entry.review, flags: ["review note"] };
     const securityCheck = {
       status: "ok" as const,
@@ -289,7 +258,7 @@ describe("verified bundles", () => {
   });
 
   it("rejects malformed, oversized and modified records, including trailing bytes", async () => {
-    const { entry } = fixture();
+    const { entry } = fixture(1);
     const files = manifestFiles("test", entry);
     for (const raw of [Buffer.alloc(1), Buffer.from([255, 255, 255, 255]), Buffer.alloc(4)]) {
       throws(() => unpackBundle(gzipSync(raw), files));
@@ -329,6 +298,53 @@ describe("verified bundles", () => {
       if (edit === "file") equal(readFileSync(join(dir, path), "utf8"), "my changes");
       else ok(!existsSync(join(dir, path)));
     }
+  });
+
+  it("checks agent destinations before any download and again before publication", async () => {
+    const { entry, projectDir, registryDir, packed } = fixture();
+    const skill = ".claude/skills/test/SKILL.md";
+    for (const phase of ["before", "during"]) {
+      const dir = join(projectDir, phase);
+      if (phase === "before") writeFile(dir, skill, "keep me");
+      let requests = 0;
+      const result = await installSkill(entry.skillPath, ["claude-code"], {
+        projectDir: dir,
+        registryDir,
+        fetchImpl: (async () => {
+          requests++;
+          if (phase === "during") writeFile(dir, skill, "keep me");
+          return new Response(packed);
+        }) as typeof fetch,
+      });
+      ok(!result.success, phase);
+      match(result.output, /Existing agent skill protected/);
+      equal(requests, phase === "before" ? 0 : 1);
+      equal(readFileSync(join(dir, skill), "utf8"), "keep me");
+      ok(!existsSync(join(dir, ".agents/skills/test")));
+      ok(!existsSync(join(dir, "skills-lock.json")));
+    }
+  });
+
+  it("only accepts an existing agent link that resolves to the managed skill", async () => {
+    const { entry, projectDir } = fixture();
+    const first = await installSkill(entry.skillPath, [], { projectDir });
+    ok(first.success, first.output);
+    const shared = join(projectDir, ".agents/skills");
+    const agent = join(projectDir, ".claude/skills");
+    const other = join(projectDir, "other/subdir");
+    mkdirSync(other, { recursive: true });
+    mkdirSync(agent, { recursive: true });
+    writeFile(projectDir, "other/test/SKILL.md", "unrelated");
+    symlinkSync(other, join(shared, "nested"), "junction");
+    const path = join(agent, "test");
+    symlinkSync("../../.agents/skills/nested/../test", path, "dir");
+    const actual = realpathSync.native(path);
+    const managed = realpathSync.native(join(shared, "test"));
+    const result = await installSkill(entry.skillPath, ["claude-code"], { projectDir });
+    equal(result.success, actual === managed);
+    if (actual !== managed) match(result.output, /Existing agent skill protected/);
+    equal(realpathSync.native(path), actual);
+    equal(readFileSync(join(projectDir, "other/test/SKILL.md"), "utf8"), "unrelated");
   });
 
   it("counts streamed bytes even with empty chunks and an inaccurate content length", async () => {
@@ -449,7 +465,7 @@ describe("verified bundles", () => {
     }
     let fetched = false;
     for (const bundleHash of ["../other", "0".repeat(64)]) {
-      writeJson(registry, "index.json", { skills: { test: { ...entry, bundleHash } } });
+      writeJson(registry, "index.json", { version: 1, skills: { test: { ...entry, bundleHash } } });
       _setRegistryDir(registry);
       const result = await installSkill(entry.skillPath, [], {
         projectDir,
@@ -484,7 +500,7 @@ describe("verified bundles", () => {
   });
 
   it("validates the entire cache before deleting any old bundles or packed downloads", () => {
-    const { entry } = fixture();
+    const { entry } = fixture(1);
     mkdirSync(cache());
     ok(!clearAutoskillsCache().removed);
     ok(existsSync(cache()));
@@ -502,7 +518,7 @@ describe("verified bundles", () => {
 });
 
 describe("installSkill", () => {
-  const tmp = useTmpDir();
+  const { tmp, cache } = useInstallSandbox();
 
   it("copies files to .agents/skills/<name> and updates lock", async () => {
     const regDir = join(tmp.path, "registry");
@@ -684,6 +700,35 @@ describe("installSkill", () => {
     equal(result.securityChecks.find((check) => check.name === "second-skill")?.status, "warning");
   });
 
+  it("rediscovers agent copies on the next batch and protects independent edits", async () => {
+    const registryDir = join(tmp.path, "registry");
+    const projectDir = join(tmp.path, "project");
+    const names = ["first", "second"];
+    const entries = names.map((name) => ({
+      skill: "owner/repo/" + name,
+      sources: [],
+      installed: false,
+    }));
+    const install = async (version: string, agents: string[]) => {
+      buildRegistry(
+        registryDir,
+        names.map((name) => ({ name, source: "owner/repo", files: { "SKILL.md": version } })),
+      );
+      _setRegistryDir(registryDir);
+      const result = await installAll(entries, agents, { projectDir, quiet: true });
+      equal(result.installed, 2, JSON.stringify(result.errors));
+    };
+    await install("original", []);
+    const agent = join(projectDir, ".junie/skills");
+    writeFile(agent, "first/SKILL.md", "original");
+    writeFile(agent, "second/SKILL.md", "keep");
+    await install("updated", ["claude-code"]);
+    equal(readFileSync(join(agent, "first/SKILL.md"), "utf8"), "updated");
+    equal(readFileSync(join(agent, "second/SKILL.md"), "utf8"), "keep");
+    for (const name of names)
+      equal(readFileSync(join(projectDir, ".claude/skills", name, "SKILL.md"), "utf8"), "updated");
+  });
+
   it("rolls back a batch and its agent links if the lock cannot be replaced", async () => {
     const registryDir = join(tmp.path, "registry");
     const projectDir = join(tmp.path, "project");
@@ -816,40 +861,32 @@ describe("installSkill", () => {
 
   it("installs from the user cache without fetching", async () => {
     const regDir = join(tmp.path, "registry");
-    const cacheDir = join(tmp.path, "cache");
+    const cacheDir = cache();
     const projectDir = join(tmp.path, "project");
     mkdirSync(projectDir, { recursive: true });
-    buildRegistry(regDir, [
+    const manifest = buildRegistry(regDir, [
       {
         name: "cached-remote-skill",
         source: "owner/repo",
         files: { "SKILL.md": "# cached remote" },
       },
     ]);
-    const manifest = JSON.parse(readFileSync(join(regDir, "index.json"), "utf-8"));
-    const entry = manifest.skills["cached-remote-skill"] as RegistryEntry;
+    const entry = manifest.skills["cached-remote-skill"];
     const cacheRegistryDir = join(cacheDir, entry.bundleHash);
     mkdirSync(join(cacheRegistryDir, "cached-remote-skill"), { recursive: true });
     writeFileSync(join(cacheRegistryDir, "cached-remote-skill", "SKILL.md"), "# cached remote");
     rmSync(join(regDir, "cached-remote-skill"), { recursive: true, force: true });
     _setRegistryDir(regDir);
 
-    const prevCacheDir = process.env.AUTOSKILLS_CACHE_DIR;
-    process.env.AUTOSKILLS_CACHE_DIR = cacheDir;
-    try {
-      const result = await installSkill("owner/repo/cached-remote-skill", [], {
-        projectDir,
-        registryDir: regDir,
-        fetchImpl: (async () => {
-          throw new Error("unexpected fetch");
-        }) as typeof fetch,
-      });
+    const result = await installSkill("owner/repo/cached-remote-skill", [], {
+      projectDir,
+      registryDir: regDir,
+      fetchImpl: (async () => {
+        throw new Error("unexpected fetch");
+      }) as typeof fetch,
+    });
 
-      ok(result.success, result.output);
-    } finally {
-      if (prevCacheDir === undefined) delete process.env.AUTOSKILLS_CACHE_DIR;
-      else process.env.AUTOSKILLS_CACHE_DIR = prevCacheDir;
-    }
+    ok(result.success, result.output);
   });
 
   it("downloads from the raw GitHub registry by default", async () => {
@@ -861,30 +898,22 @@ describe("installSkill", () => {
     ]);
     _setRegistryDir(regDir);
 
-    const prevCacheDir = process.env.AUTOSKILLS_CACHE_DIR;
-    process.env.AUTOSKILLS_CACHE_DIR = join(tmp.path, "raw-github-cache");
     const trace: string[] = [];
-    let result;
-    try {
-      result = await installSkill("owner/repo/raw-skill", [], {
-        projectDir,
-        registryDir: join(tmp.path, "manifest-only"),
-        onTrace: (message) => trace.push(message),
-        fetchImpl: (async (url: string | URL | Request) => {
-          const href = typeof url === "string" || url instanceof URL ? String(url) : url.url;
-          ok(
-            href.startsWith(
-              `https://raw.githubusercontent.com/midudev/autoskills/v${PACKAGE_VERSION}/`,
-            ),
-          );
-          return fetchFromRegistry(regDir)(url);
-        }) as typeof fetch,
-      });
-      ok(clearAutoskillsCache().removed);
-    } finally {
-      if (prevCacheDir === undefined) delete process.env.AUTOSKILLS_CACHE_DIR;
-      else process.env.AUTOSKILLS_CACHE_DIR = prevCacheDir;
-    }
+    const result = await installSkill("owner/repo/raw-skill", [], {
+      projectDir,
+      registryDir: join(tmp.path, "manifest-only"),
+      onTrace: (message) => trace.push(message),
+      fetchImpl: (async (url: string | URL | Request) => {
+        const href = typeof url === "string" || url instanceof URL ? String(url) : url.url;
+        ok(
+          href.startsWith(
+            `https://raw.githubusercontent.com/midudev/autoskills/v${PACKAGE_VERSION}/`,
+          ),
+        );
+        return fetchFromRegistry(regDir)(url);
+      }) as typeof fetch,
+    });
+    ok(clearAutoskillsCache().removed);
 
     ok(result.success, result.output);
     ok(
@@ -904,52 +933,43 @@ describe("installSkill", () => {
     const regDir = join(tmp.path, "registry");
     const projectDir = join(tmp.path, "project");
     mkdirSync(projectDir, { recursive: true });
-    buildRegistry(regDir, [
+    const manifest = buildRegistry(regDir, [
       {
         name: "windows-path-skill",
         source: "owner/repo",
         files: { "SKILL.md": "# raw", "references/notes.md": "notes" },
       },
     ]);
-    const manifestPath = join(regDir, "index.json");
-    const manifest = JSON.parse(readFileSync(manifestPath, "utf-8"));
     manifest.skills["windows-path-skill"].files = ["SKILL.md", "references\\notes.md"];
-    writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+    writeJson(regDir, "index.json", manifest);
     _setRegistryDir(regDir);
 
-    const prevCacheDir = process.env.AUTOSKILLS_CACHE_DIR;
-    process.env.AUTOSKILLS_CACHE_DIR = join(tmp.path, "windows-path-cache");
     const seenUrls: string[] = [];
-    try {
-      const result = await installSkill("owner/repo/windows-path-skill", [], {
-        projectDir,
-        registryDir: join(tmp.path, "manifest-only"),
-        registryBaseUrl: "https://example.test/skills-registry",
-        fetchImpl: (async (url: string | URL | Request) => {
-          const href = typeof url === "string" || url instanceof URL ? String(url) : url.url;
-          seenUrls.push(href);
-          return fetchFromRegistry(regDir)(url);
-        }) as typeof fetch,
-      });
+    const result = await installSkill("owner/repo/windows-path-skill", [], {
+      projectDir,
+      registryDir: join(tmp.path, "manifest-only"),
+      registryBaseUrl: "https://example.test/skills-registry",
+      fetchImpl: (async (url: string | URL | Request) => {
+        const href = typeof url === "string" || url instanceof URL ? String(url) : url.url;
+        seenUrls.push(href);
+        return fetchFromRegistry(regDir)(url);
+      }) as typeof fetch,
+    });
 
-      ok(result.success, result.output);
-      ok(
-        seenUrls.includes(
-          "https://example.test/skills-registry/windows-path-skill/references/notes.md",
-        ),
-      );
-      ok(seenUrls.every((url) => !url.includes("%5C") && !url.includes("\\")));
-      equal(
-        readFileSync(
-          join(projectDir, ".agents", "skills", "windows-path-skill", "references", "notes.md"),
-          "utf-8",
-        ),
-        "notes",
-      );
-    } finally {
-      if (prevCacheDir === undefined) delete process.env.AUTOSKILLS_CACHE_DIR;
-      else process.env.AUTOSKILLS_CACHE_DIR = prevCacheDir;
-    }
+    ok(result.success, result.output);
+    ok(
+      seenUrls.includes(
+        "https://example.test/skills-registry/windows-path-skill/references/notes.md",
+      ),
+    );
+    ok(seenUrls.every((url) => !url.includes("%5C") && !url.includes("\\")));
+    equal(
+      readFileSync(
+        join(projectDir, ".agents", "skills", "windows-path-skill", "references", "notes.md"),
+        "utf-8",
+      ),
+      "notes",
+    );
   });
 
   it("falls back to the main registry mirror when the release registry mirror is missing files", async () => {
@@ -961,45 +981,38 @@ describe("installSkill", () => {
     ]);
     _setRegistryDir(regDir);
 
-    const prevCacheDir = process.env.AUTOSKILLS_CACHE_DIR;
-    process.env.AUTOSKILLS_CACHE_DIR = join(tmp.path, "fallback-main-cache");
     const seenUrls: string[] = [];
-    try {
-      const result = await installSkill("owner/repo/fallback-skill", [], {
-        projectDir,
-        registryDir: join(tmp.path, "manifest-only"),
-        fetchImpl: (async (url: string | URL | Request) => {
-          const href = typeof url === "string" || url instanceof URL ? String(url) : url.url;
-          seenUrls.push(href);
-          if (href.includes(`/midudev/autoskills/v${PACKAGE_VERSION}/`)) {
-            return new Response("not found", { status: 404, statusText: "Not Found" });
-          }
-          if (href.includes("/midudev/autoskills/main/packages/autoskills/skills-registry/")) {
-            const rel = decodeURIComponent(
-              href.split("/midudev/autoskills/main/packages/autoskills/skills-registry/")[1],
-            );
-            return new Response(readFileSync(join(regDir, rel)));
-          }
-          return fetchFromRegistry(regDir)(url);
-        }) as typeof fetch,
-      });
+    const result = await installSkill("owner/repo/fallback-skill", [], {
+      projectDir,
+      registryDir: join(tmp.path, "manifest-only"),
+      fetchImpl: (async (url: string | URL | Request) => {
+        const href = typeof url === "string" || url instanceof URL ? String(url) : url.url;
+        seenUrls.push(href);
+        if (href.includes(`/midudev/autoskills/v${PACKAGE_VERSION}/`)) {
+          return new Response("not found", { status: 404, statusText: "Not Found" });
+        }
+        if (href.includes("/midudev/autoskills/main/packages/autoskills/skills-registry/")) {
+          const rel = decodeURIComponent(
+            href.split("/midudev/autoskills/main/packages/autoskills/skills-registry/")[1],
+          );
+          return new Response(readFileSync(join(regDir, rel)));
+        }
+        return fetchFromRegistry(regDir)(url);
+      }) as typeof fetch,
+    });
 
-      ok(result.success, result.output);
-      ok(
-        seenUrls.some((url) =>
-          url.startsWith(
-            "https://raw.githubusercontent.com/midudev/autoskills/main/packages/autoskills/skills-registry/fallback-skill/",
-          ),
+    ok(result.success, result.output);
+    ok(
+      seenUrls.some((url) =>
+        url.startsWith(
+          "https://raw.githubusercontent.com/midudev/autoskills/main/packages/autoskills/skills-registry/fallback-skill/",
         ),
-      );
-      equal(
-        readFileSync(join(projectDir, ".agents", "skills", "fallback-skill", "SKILL.md"), "utf-8"),
-        "# fallback",
-      );
-    } finally {
-      if (prevCacheDir === undefined) delete process.env.AUTOSKILLS_CACHE_DIR;
-      else process.env.AUTOSKILLS_CACHE_DIR = prevCacheDir;
-    }
+      ),
+    );
+    equal(
+      readFileSync(join(projectDir, ".agents", "skills", "fallback-skill", "SKILL.md"), "utf-8"),
+      "# fallback",
+    );
   });
 
   it("creates symlinks for requested agents", async () => {
@@ -1130,7 +1143,7 @@ describe("installSkill", () => {
       "metadata.json": "{}",
       "docs/__pycache__/cache": "ignored",
     };
-    buildRegistry(regDir, [{ name: "alpha", source: "owner/repo", files }]);
+    const registry = buildRegistry(regDir, [{ name: "alpha", source: "owner/repo", files }]);
     _setRegistryDir(regDir);
 
     const result = await installSkill("owner/repo/alpha", [], {
@@ -1150,7 +1163,6 @@ describe("installSkill", () => {
       lock.skills.alpha.computedHash,
       "b22c4d22aa319d2924312fa18fcbfedc88fa89c74dbd8f298c683e1caf7b7f24",
     );
-    const registry = JSON.parse(readFileSync(join(regDir, "index.json"), "utf8"));
     equal(lock.skills.alpha.bundleHash, registry.skills.alpha.bundleHash);
   });
 });

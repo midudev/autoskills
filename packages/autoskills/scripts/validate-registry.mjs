@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 
-import { securityCheckForEntry, verifyRegistryEntry } from "../installer.ts";
-import { readRegularFile } from "../files.ts";
+import { readRegistryManifest, securityCheckForEntry, verifyRegistryEntry } from "../registry.ts";
 import { log, terminalText } from "../colors.ts";
 import { existsSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
@@ -49,8 +48,7 @@ function main() {
     throw new Error(`Registry manifest not found: ${MANIFEST_PATH}`);
   }
 
-  const manifest = JSON.parse(readRegularFile(MANIFEST_PATH, 32 * 1024 * 1024).toString("utf8"));
-  const registrySkills = manifest.skills || {};
+  const { skills: registrySkills } = readRegistryManifest(MANIFEST_PATH);
   const { declared, conflicts } = collectDeclaredSkills();
   const errors = [];
 

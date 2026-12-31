@@ -12,8 +12,7 @@ import { fileURLToPath } from "node:url";
 import type { AddressInfo } from "node:net";
 
 import { AGENT_FOLDER_MAP, detectAgents, detectProjectsAsync } from "./lib.ts";
-import { projectReport, scriptFiles } from "./manager.ts";
-import { changes } from "./changes.ts";
+import { projectReport, projectSnapshot, scriptFiles } from "./manager.ts";
 import { changePlugin, claudePlugins, setSyncedSkills } from "./claude-settings.ts";
 import type { ClaudeRunner } from "./claude-settings.ts";
 import { renderMarkdown } from "./markdown.ts";
@@ -21,6 +20,7 @@ import {
   agentTargets,
   buildLibrary,
   parseFrontmatter,
+  pluginName,
   readSkillDetail,
   readSkillFile,
   removeInstalledSkills,
@@ -30,7 +30,7 @@ import {
   uninstallSkills,
 } from "./inventory.ts";
 import type { InventoryOptions } from "./inventory.ts";
-import { installAll, loadRegistry, securityCheckForSkillPath } from "./installer.ts";
+import { loadRegistry, securityCheckForSkillPath } from "./registry.ts";
 import { bold, cyan, dim, log, yellow } from "./colors.ts";
 
 const DEFAULT_PORT = 47831;
@@ -100,13 +100,10 @@ function securityHeaders(res: ServerResponse) {
   res.setHeader("X-Content-Type-Options", "nosniff");
 }
 
+const JSON_TYPE = "application/json; charset=utf-8";
+
 function json(res: ServerResponse, status: number, body: unknown): void {
-  const payload = JSON.stringify(body);
-  res.writeHead(status, {
-    "Content-Type": "application/json; charset=utf-8",
-    "Cache-Control": "no-store",
-  });
-  res.end(payload);
+  text(res, status, JSON.stringify(body), JSON_TYPE);
 }
 
 function text(
@@ -185,21 +182,21 @@ async function snapshot(opts: DeskOptions, view: View) {
   checkDrawer(projectDir, ".agents");
   const projects = await detectProjectsAsync(projectDir);
   const lock = readLock(projectDir);
-  const inventory = scanInstalledSkills(inventoryOpts(opts), { lock, includeFiles: !compact });
-  const report = projectReport(projectDir, undefined, {
+  const homeDir = resolveHomeDir(opts.homeDir);
+  const { report, installed } = projectSnapshot({ projectDir, homeDir }, undefined, {
     lock,
-    inventory: inventory.skills,
+    includeFiles: compact ? false : "all",
     deferCatalogScripts: view === "summary",
     projects,
   });
-  const plugins = claudePlugins(inventory.homeDir, projectDir) ?? [];
+  const plugins = claudePlugins(homeDir, projectDir) ?? [];
   const desk = {
     projectDir,
-    homeDir: inventory.homeDir,
-    agents: detectAgents(inventory.homeDir),
-    library: buildLibrary(inventory.skills, inventoryOpts(opts), { projectLock: lock, plugins }),
+    homeDir,
+    agents: detectAgents(homeDir),
+    library: buildLibrary(installed, inventoryOpts(opts), { projectLock: lock, plugins }),
     plugins,
-    agentTargets: agentTargets(inventory.skills, inventoryOpts(opts)),
+    agentTargets: agentTargets(installed, inventoryOpts(opts)),
     detected: [...new Set(report.workspaces.flatMap((w) => w.technologies))],
   };
   if (compact) {
@@ -245,7 +242,7 @@ async function snapshot(opts: DeskOptions, view: View) {
   return {
     ...report,
     ...desk,
-    installed: inventory.skills,
+    installed,
     combos: report.workspaces.flatMap((w) => w.combos),
     isFrontend: report.workspaces.some((w) => w.isFrontend),
   };
@@ -354,7 +351,7 @@ function createDeskRequestListener(opts: DeskOptions, token: string) {
         const query = url.searchParams.get("view");
         const view = query === "desk" || query === "summary" ? query : "full";
         const payload = await snapshots.read(view);
-        if (!res.destroyed) text(res, 200, payload, "application/json; charset=utf-8");
+        if (!res.destroyed) text(res, 200, payload, JSON_TYPE);
         return;
       }
 
@@ -413,12 +410,14 @@ function createDeskRequestListener(opts: DeskOptions, token: string) {
         const { name } = body;
         if (typeof name !== "string" || !name) throw new InvalidRequest("name required");
         const item = projectReport(projectDir, undefined, {
-          includeFiles: false,
+          detail: "plan",
+          inventory: [],
           projects: [],
           targets: new Set([name]),
         }).skills.find((s) => s.name === name);
         if (!item || item.status !== "update")
           return json(res, 404, { error: "No update available" });
+        const { changes } = await import("./operations.ts");
         return json(res, 200, await changes(projectDir, item));
       }
       if (
@@ -457,14 +456,15 @@ function createDeskRequestListener(opts: DeskOptions, token: string) {
         if (!ids.size || typeof enabled !== "boolean")
           return json(res, 400, { error: "ids and enabled required" });
         const { skills, homeDir } = scanInstalledSkills(inventoryOpts(opts), {
+          ids,
+          lock: null,
           includeFiles: false,
         });
-        const names = buildLibrary(skills, inventoryOpts(opts))
+        const names = skills
           .filter(
             (s) =>
-              s.plugin === "claude.ai" &&
-              (s.scope === "system" || projectDir === homeDir) &&
-              ids.has(s.id),
+              pluginName(s.drawer) === "claude.ai" &&
+              (s.scope === "system" || projectDir === homeDir),
           )
           .map((s) => s.name);
         if (names.length !== ids.size)
@@ -517,6 +517,7 @@ function createDeskRequestListener(opts: DeskOptions, token: string) {
         const agents =
           body.agents === undefined ? detectAgents(opts.homeDir) : strings(body.agents, "agents");
         if (agents.some((agent) => !AGENTS.has(agent))) throw new InvalidRequest("Unknown agent");
+        const { installAll } = await import("./operations.ts");
         const result = await installAll(
           skills.map((skill) => ({ skill, sources: [], installed: false })),
           agents,

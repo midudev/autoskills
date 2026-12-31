@@ -15,6 +15,7 @@ import { archiveFiles, gitFiles, readSelectedFiles, selectSkills } from "./sync-
 import { readRegularFile, realChild } from "../files.ts";
 import { responseBytes } from "../downloads.ts";
 import { digest, MAX_FILE_BYTES } from "../integrity.ts";
+import { readRegistryManifest } from "../registry.ts";
 import {
   assertSkillName,
   manifestFiles,
@@ -343,10 +344,7 @@ function loadManifest() {
       skills: {},
     };
   }
-  const manifest = JSON.parse(readRegularFile(MANIFEST_PATH, 32 * 1024 * 1024).toString("utf8"));
-  if (!manifest?.skills || typeof manifest.skills !== "object" || Array.isArray(manifest.skills))
-    throw new Error("Invalid registry. Refusing to overwrite the previous manifest");
-  return manifest;
+  return readRegistryManifest(MANIFEST_PATH);
 }
 
 function writeSkillToRegistry(manifest, skill) {

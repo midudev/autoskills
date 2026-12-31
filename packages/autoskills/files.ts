@@ -4,10 +4,21 @@ import {
   fstatSync,
   lstatSync,
   openSync,
+  readdirSync,
   readSync,
+  readlinkSync,
   realpathSync,
 } from "node:fs";
-import { isAbsolute, relative, sep } from "node:path";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+
+/** A failed listing doesn't establish that a directory is empty. */
+export function entriesIn(dir: string) {
+  try {
+    return readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+}
 
 /** Strict descendant. Check canonical paths as well when following user links. */
 export function isInside(parent: string, child: string): boolean {
@@ -22,6 +33,20 @@ export function realChild(parent: string, child: string): string | null {
     return isInside(realpathSync.native(parent), path) ? path : null;
   } catch {
     return null;
+  }
+}
+
+export function pointsToSkill(path: string, canonicalDir: string) {
+  const link = readlinkSync(path);
+  const from = dirname(path);
+  const target = resolve(canonicalDir);
+  if (link === target || link === relative(from, target)) return true;
+  // Resolving a non-normal path in memory can hide an intermediate symlink.
+  // A drawer can also link directly to the real path of another linked skill.
+  try {
+    return realpathSync.native(path) === realpathSync.native(target);
+  } catch {
+    return false;
   }
 }
 
